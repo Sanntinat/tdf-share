@@ -11,7 +11,7 @@ Self-hosted file sharing where every file carries its own access policy. Files a
 
 `Go` `React 19` `TypeScript` `Vite` `OpenTDF` `Keycloak` `OpenID Connect` `PostgreSQL` `Docker` `Ollama` `GitHub Actions`
 
-![Checking a file: a contract with a card number and a CUIT comes back as restricted](docs/images/check-a-file.png)
+![Uploading a contract: the classifier rates it confidential and alice picks who can open it](docs/images/upload-review.png)
 
 ## Why I built it
 
@@ -21,20 +21,23 @@ I'm taking Cisco's Junior Cybersecurity Analyst path, and I wanted a project tha
 
 ## What it does today
 
-This is the first stage. The pieces that everything else builds on are in place and tested end to end:
+You drop a file, tdf-share reads it and suggests a classification, you pick the departments that should see it, and the file is stored encrypted with that policy inside. When someone tries to open it, the OpenTDF key access server checks the policy against who they are and logs the attempt.
 
-- **Sign-in with any OpenID Connect provider.** The compose stack ships Keycloak with two sample users. The web app uses the authorization code flow with PKCE, and the API validates every token.
-- **Document classification.** Upload a text, CSV, JSON or Markdown file and get back a sensitivity level (public, internal, confidential, restricted), the categories found and the OpenTDF attribute the file would get.
-- **Rules that know what they're looking for.** Payment cards are checked with Luhn, CUIT/CUIL and CBU with their check digits, DNI numbers only count next to the word DNI, and private keys and AWS access keys are flagged as restricted. A fuzz test keeps odd input from breaking anything.
+- **Encryption with OpenTDF.** Every upload becomes a TDF file bound to two attributes: a classification (public, internal, confidential, restricted, as a hierarchy) and the departments it is shared with (any of legal, hr, engineering, finance, configurable). A `setup` command creates the attributes and maps Keycloak groups to them on first start, and only adds what is missing on later runs.
+- **The platform decides, not the backend.** The backend calls OpenTDF with the person's own access token, for encrypting, for opening and for listing. It holds no credential that could open a file on its own, and the key access server's log names the real person. Files nobody shared with you don't show up in your list, and a direct link still ends in a 403 from the key access server, written to the audit log.
+- **Changing who has access.** The owner can raise the level or add and remove departments. A TDF's policy is bound to its key, so the file is decrypted and encrypted again under the new policy. The level can go up from what the classifier found, never down.
+- **The encrypted file is yours too.** Anyone who can see a file can download the `.tdf` itself. It stays protected outside tdf-share: any OpenTDF client can open it, under the same policy.
+- **Document classification.** Text, CSV, JSON and Markdown files are read and rated. Payment cards are checked with Luhn, CUIT/CUIL and CBU with their check digits, DNI numbers only count next to the word DNI, and private keys and AWS access keys are flagged as restricted. A fuzz test keeps odd input from breaking anything.
 - **An optional language model on top.** Ollama (local, the default), any OpenAI compatible API, or Anthropic. The model can raise the level the rules found but never lower it, so a prompt hidden inside a document can't talk its way down to public. If the model is down, the rules still answer.
-- **Audit events** for every classification, as JSON lines on stdout that any log collector or SIEM can pick up. They hold metadata only: the matched values never leave the classifier.
-- **The full OpenTDF platform** (policy, key access server, entity resolution) running in the same compose file, already accepting the users' tokens.
+- **Audit events** for uploads, downloads, denied attempts, policy changes and deletions, as JSON lines on stdout that any log collector or SIEM can pick up. They hold metadata only: the matched values never leave the classifier.
+
+![The library: alice's files with their level and who can open them](docs/images/library.png)
 
 ## Roadmap
 
 1. **Foundation** (done): sign-in, classifier, compose stack with OpenTDF, CI and multi-arch images.
-2. **Encrypt and share:** create the classification and department attributes in OpenTDF on first start, map Keycloak groups to entitlements, encrypt uploads into TDF files, and let people with the right attributes download and decrypt them.
-3. **Audit log you can query:** an append-only table in Postgres, a page to browse it, denied attempts reported by the key access server, and export for a SIEM.
+2. **Encrypt and share** (done): classification and department attributes in OpenTDF, Keycloak groups mapped to entitlements, encrypted uploads, sharing by department, and downloads checked by the key access server.
+3. **Audit log you can query:** an append-only table in Postgres (the file catalog moves there too), a page to browse it, denied attempts reported by the key access server, and export for a SIEM.
 4. **Better classification:** text extraction for PDF and DOCX, Amazon Bedrock as a provider, and a labeled set of documents to measure how often the classifier gets it right.
 5. **Deploy anywhere, move anytime:** Terraform for AWS and for an Oracle Cloud Always Free VM, running the same images and the same compose file; automatic TLS; one script to back up and restore Postgres, the stored files and the KAS keys; DNS that can point to either host; and budget alerts on both clouds. The idea is to keep a demo on the free VM and move it to AWS when I want to show the AWS setup, without losing data.
 
@@ -48,13 +51,22 @@ flowchart LR
     api -->|verify token| kc
     api --> cls[classifier<br/>rules + optional LLM]
     cls -.-> llm[(Ollama / OpenAI /<br/>Anthropic)]
-    api -.->|encrypt, policy| otdf[OpenTDF platform<br/>policy + KAS + ERS]
-    otdf --> kc
+    api -->|user's token: encrypt,<br/>decide, rewrap| otdf[OpenTDF platform<br/>policy + KAS]
+    setup[tdf-share setup] -->|attributes and<br/>subject mappings| otdf
     otdf --> db[(Postgres)]
-    api -.-> files[(encrypted files)]
+    api --> files[(TDF files<br/>+ catalog)]
 ```
 
-Dashed lines are optional or arrive in the next stage.
+Access is decided by two attributes and a few subject mappings:
+
+| Attribute | Rule | Who gets it |
+|---|---|---|
+| `classification/internal` (and `public`) | hierarchy | everyone with the `opentdf-standard` role |
+| `classification/confidential` | hierarchy | Keycloak group `clearance-confidential` |
+| `classification/restricted` | hierarchy | Keycloak group `clearance-restricted` |
+| `department/<name>` | any of | Keycloak group with the same name |
+
+The platform resolves entitlements from the claims in the person's token (groups and realm roles), so there is no service account with admin rights over Keycloak. With the sample users, alice (legal, confidential clearance) can open a confidential legal contract, bob (engineering) can't, and carol (finance, restricted clearance) can once alice shares it with finance.
 
 The backend is plain `net/http` with no framework. The classifier is two small interfaces, so adding a rule or a model provider doesn't touch the rest of the code:
 
@@ -70,7 +82,7 @@ type Completer interface {
 }
 ```
 
-One detail took a while to get right: tokens carry the issuer the browser sees (`http://localhost:8888`), but inside Docker `localhost` is the container itself, so the OpenTDF platform couldn't reach that URL to validate them. The compose file runs a tiny socat proxy that owns the platform's network namespace and forwards its `localhost:8888` to Keycloak. The same issuer then works inside and outside the containers, with no `/etc/hosts` edits. The backend solves the same problem with a separate discovery URL.
+One detail took a while to get right: tokens carry the issuer the browser sees (`http://localhost:8888`), and every TDF names the key access server the browser sees (`http://localhost:8080`), but inside Docker `localhost` is the container itself. The compose file runs a tiny socat proxy that owns a network namespace shared by the platform and the backend: there, `localhost:8888` is forwarded to Keycloak and `localhost:8080` is the platform itself. The same URLs then work inside and outside the containers, with no `/etc/hosts` edits.
 
 ## Quick start
 
@@ -83,7 +95,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-The first start takes a couple of minutes while Keycloak boots and the realm is created. Then open http://localhost:3000 and sign in as `alice` / `alice` (group legal) or `bob` / `bob` (group engineering).
+The first start takes a couple of minutes while Keycloak boots and the realm is created. Then open http://localhost:3000 and sign in as `alice` / `alice` (legal, confidential clearance), `bob` / `bob` (engineering) or `carol` / `carol` (finance, restricted clearance). Upload something as alice, then sign in as bob or carol to see what they can open.
 
 To add the local language model:
 
@@ -100,8 +112,8 @@ The passwords and client secrets in this setup are development defaults. Read [d
 ## Development
 
 ```bash
-# Backend: API on :8081 (needs Keycloak from the compose stack)
-docker compose up -d keycloak opentdf-provision
+# Backend: API on :8081 (needs Keycloak and the OpenTDF platform from the compose stack)
+docker compose up -d opentdf-server tdf-share-setup
 OIDC_ISSUER=http://localhost:8888/auth/realms/opentdf make -C backend run
 
 # Frontend: http://localhost:5173, proxies /api to the backend
@@ -125,6 +137,9 @@ backend/
   internal/auth/      OIDC token validation and middleware
   internal/classify/  rule engine, LLM classifier and providers
   internal/audit/     audit events
+  internal/policy/    attribute scheme and the setup that creates it in OpenTDF
+  internal/opentdf/   encrypt, decrypt and access decisions with the user's token
+  internal/catalog/   file names, owners and policies (JSON files today)
   internal/storage/   encrypted object storage (local disk today)
   internal/httpapi/   routes, validation, security headers
 frontend/             React + TypeScript (Vite), served by nginx
