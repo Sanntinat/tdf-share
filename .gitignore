@@ -1,0 +1,26 @@
+# Go
+backend/dist/
+backend/data/
+*.test
+coverage.out
+
+# Node
+node_modules/
+frontend/dist/
+*.local
+.env
+.env.*
+!.env.example
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Editores / SO
+.DS_Store
+.idea/
+.vscode/
