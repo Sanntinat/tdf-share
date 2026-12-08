@@ -1,10 +1,10 @@
-import { attributeFqn, type Classification, type Level } from '../api'
+import type { Classification, Level } from '../api'
 
 const levelCopy: Record<Level, string> = {
-  public: 'Anyone can open it.',
-  internal: 'Anyone signed in to your organization can open it.',
-  confidential: 'Only people entitled to confidential data can open it.',
-  restricted: 'Only people entitled to restricted data can open it.',
+  public: 'Fine to share with anyone.',
+  internal: 'For people in your organization.',
+  confidential: 'For people cleared for confidential data.',
+  restricted: 'For people cleared for restricted data.',
 }
 
 const kindLabel: Record<string, string> = {
@@ -25,6 +25,7 @@ function sourceLabel(source: string): string {
 }
 
 export function Result({ fileName, result }: { fileName: string; result: Classification }) {
+  // The classifier's verdict; the policy picker below it can raise it.
   return (
     <article className="result" aria-label={`Classification of ${fileName}`}>
       <header className="result-head">
@@ -56,12 +57,6 @@ export function Result({ fileName, result }: { fileName: string; result: Classif
             </dd>
           </div>
         )}
-        <div>
-          <dt>OpenTDF attribute</dt>
-          <dd>
-            <code className="fqn">{attributeFqn(result.level)}</code>
-          </dd>
-        </div>
       </dl>
 
       {result.findings.length > 0 && (

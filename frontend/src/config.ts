@@ -4,7 +4,6 @@ export interface AppConfig {
   apiUrl: string
   oidcAuthority: string
   oidcClientId: string
-  attributeNamespace: string
 }
 
 declare global {
@@ -19,5 +18,4 @@ export const config: AppConfig = {
   apiUrl: (runtime.apiUrl ?? '').replace(/\/$/, ''),
   oidcAuthority: runtime.oidcAuthority ?? 'http://localhost:8888/auth/realms/opentdf',
   oidcClientId: runtime.oidcClientId ?? 'tdf-share-web',
-  attributeNamespace: runtime.attributeNamespace ?? 'tdf-share.local',
 }
