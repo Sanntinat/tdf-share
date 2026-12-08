@@ -1,0 +1,6 @@
+tdf-share
+Copyright 2026 Santiago Natalichio Bestosini
+
+This product includes configuration files derived from the OpenTDF platform
+(https://github.com/opentdf/platform), Copyright 2023 Virtru Corporation,
+licensed under the Clear BSD License. See deploy/opentdf/LICENSE.opentdf.

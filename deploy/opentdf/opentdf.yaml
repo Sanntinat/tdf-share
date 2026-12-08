@@ -1,0 +1,87 @@
+# OpenTDF platform configuration for docker compose.
+# Based on opentdf-dev.yaml from github.com/opentdf/platform (BSD 3-Clause Clear).
+# Secrets here are development defaults: change them before exposing the stack.
+logger:
+  level: info
+  type: json
+  output: stdout
+db:
+  host: opentdf-db
+  port: 5432
+  user: postgres
+  password: changeme # overridden by OPENTDF_DB_PASSWORD
+services:
+  kas:
+    # The URL clients use to reach this KAS. It is written into every TDF,
+    # so it must be reachable from browsers and from the tdf-share backend.
+    registered_kas_uri: http://localhost:8080
+    key_management: false
+    preview:
+      ec_tdf_enabled: false
+    keyring:
+      - kid: e1
+        alg: ec:secp256r1
+      - kid: e1
+        alg: ec:secp256r1
+        legacy: true
+      - kid: r1
+        alg: rsa:2048
+      - kid: r1
+        alg: rsa:2048
+        legacy: true
+  entityresolution:
+    url: http://keycloak:8888/auth
+    clientid: tdf-entity-resolution
+    clientsecret: secret # overridden by OPENTDF_SERVICES_ENTITYRESOLUTION_CLIENTSECRET
+    realm: opentdf
+    legacykeycloak: true
+    inferid:
+      from:
+        email: true
+        username: true
+server:
+  public_hostname: localhost
+  tls:
+    enabled: false
+  auth:
+    enabled: true
+    dpop:
+      enforce: false
+    audience: http://localhost:8080
+    # Tokens carry the issuer the browser sees. The keycloak-proxy service
+    # in docker-compose.yml makes this URL work inside the container too.
+    issuer: http://localhost:8888/auth/realms/opentdf
+    policy:
+      extension: |
+        g, opentdf-admin, role:admin
+        g, opentdf-standard, role:standard
+  cors:
+    enabled: true
+    allowedorigins:
+      - http://localhost:3000
+    allowedmethods: [GET, POST, PATCH, PUT, DELETE, OPTIONS]
+    allowedheaders:
+      - Accept
+      - Accept-Encoding
+      - Authorization
+      - Connect-Protocol-Version
+      - Content-Length
+      - Content-Type
+      - Dpop
+      - X-Requested-With
+      - X-Rewrap-Additional-Context
+    allowcredentials: true
+    maxage: 3600
+  cryptoProvider:
+    type: standard
+    standard:
+      keys:
+        - kid: r1
+          alg: rsa:2048
+          private: /keys/kas-private.pem
+          cert: /keys/kas-cert.pem
+        - kid: e1
+          alg: ec:secp256r1
+          private: /keys/kas-ec-private.pem
+          cert: /keys/kas-ec-cert.pem
+  port: 8080

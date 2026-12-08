@@ -1,0 +1,22 @@
+version: "2"
+linters:
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - revive
+    - unconvert
+  settings:
+    misspell:
+      # The rules match Spanish words on purpose.
+      ignore-rules: [confidencial]
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx, errcheck]
+formatters:
+  enable:
+    - gofumpt
+    - goimports
