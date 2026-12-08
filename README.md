@@ -17,7 +17,7 @@ Self-hosted file sharing where every file carries its own access policy. Files a
 
 Most file sharing tools protect the place where a file lives. Once someone downloads it, the protection is gone. OpenTDF flips that around: the file is encrypted, and the policy that says who may open it is bound to the file itself, so it travels with every copy. Each time someone tries to open it, a key access server checks the policy and logs the attempt.
 
-I'm taking Cisco's Junior Cybersecurity Analyst path and contributing to [opentdf/platform](https://github.com/opentdf/platform), and I wanted a project that puts data-centric security to real use. The part nobody wants to do by hand is deciding which policy a document needs, so tdf-share reads the document and suggests one: a contract with tax IDs is confidential, a spreadsheet with card numbers is restricted.
+I'm taking Cisco's Junior Cybersecurity Analyst path, and I wanted a project that puts data-centric security to real use. The part nobody wants to do by hand is deciding which policy a document needs, so tdf-share reads the document and suggests one: a contract with tax IDs is confidential, a spreadsheet with card numbers is restricted.
 
 ## What it does today
 
