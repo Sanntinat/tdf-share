@@ -4,12 +4,23 @@
 #   cp .env.example .env
 #   docker compose up -d
 #
-# Then open http://localhost:3000 and sign in as alice/alice or bob/bob.
+# Then open http://localhost:3000 and sign in as alice/alice, bob/bob or
+# carol/carol.
 # Add `--profile llm` to also run Ollama for the document classifier.
 name: tdf-share
 
 x-restart: &restart
   restart: unless-stopped
+
+# Settings shared by the backend and its setup command.
+x-backend-env: &backend-env
+  OIDC_ISSUER: ${PUBLIC_AUTH_URL:-http://localhost:8888/auth}/realms/opentdf
+  OIDC_DISCOVERY_URL: http://keycloak:8888/auth/realms/opentdf
+  OIDC_CLIENT_ID: tdf-share-web
+  PLATFORM_URL: http://localhost:8080
+  KAS_URL: ${PUBLIC_PLATFORM_URL:-http://localhost:8080}
+  ATTRIBUTE_NAMESPACE: ${ATTRIBUTE_NAMESPACE:-tdf-share.local}
+  DEPARTMENTS: ${DEPARTMENTS:-legal,hr,engineering,finance}
 
 services:
   # ---------------------------------------------------------------- OpenTDF
@@ -93,16 +104,21 @@ services:
         condition: service_healthy
 
   opentdf:
-    # Owns the network namespace the platform runs in. The platform validates
-    # tokens against http://localhost:8888, the issuer the browser sees, so
-    # this forwards localhost:8888 inside the namespace to Keycloak. The same
-    # issuer URL then works inside and outside the containers. Other
-    # services reach the platform at http://opentdf:8080.
+    # Owns the network namespace the platform and the tdf-share backend run
+    # in. Tokens carry the issuer the browser sees (localhost:8888) and every
+    # file names the key access server the browser sees (localhost:8080), so
+    # inside this namespace localhost:8888 is forwarded to Keycloak and
+    # localhost:8080 is the platform itself. The same URLs then work inside
+    # and outside the containers. Other services reach the platform at
+    # http://opentdf:8080 and the backend at http://backend:8081.
     <<: *restart
     image: alpine/socat:1.8.0.3
     command: ["TCP-LISTEN:8888,fork,reuseaddr,bind=127.0.0.1", "TCP:keycloak:8888"]
     ports:
       - "8080:8080"
+    networks:
+      default:
+        aliases: [backend]
 
   opentdf-server:
     <<: *restart
@@ -125,22 +141,36 @@ services:
         condition: service_completed_successfully
 
   # -------------------------------------------------------------- tdf-share
+  tdf-share-setup:
+    # Creates the classification and department attributes and maps
+    # Keycloak groups to them. Safe to run more than once.
+    image: ghcr.io/sanntinat/tdf-share-backend:${TDF_SHARE_VERSION:-latest}
+    build: ./backend
+    command: ["setup"]
+    network_mode: service:opentdf
+    environment:
+      <<: *backend-env
+      OPENTDF_CLIENT_ID: tdf-share-setup
+      OPENTDF_CLIENT_SECRET: ${TDF_SHARE_SETUP_SECRET:-secret}
+    depends_on:
+      opentdf-server:
+        condition: service_started
+
   backend:
     <<: *restart
     image: ghcr.io/sanntinat/tdf-share-backend:${TDF_SHARE_VERSION:-latest}
     build: ./backend
+    network_mode: service:opentdf
     env_file:
       - path: .env
         required: false
     environment:
-      OIDC_ISSUER: ${PUBLIC_AUTH_URL:-http://localhost:8888/auth}/realms/opentdf
-      OIDC_DISCOVERY_URL: http://keycloak:8888/auth/realms/opentdf
-      OIDC_CLIENT_ID: tdf-share-web
+      <<: *backend-env
       STORAGE_DIR: /data/files
     volumes:
       - tdf-share-files:/data/files
     depends_on:
-      opentdf-provision:
+      tdf-share-setup:
         condition: service_completed_successfully
 
   web:
@@ -150,7 +180,6 @@ services:
     environment:
       OIDC_AUTHORITY: ${PUBLIC_AUTH_URL:-http://localhost:8888/auth}/realms/opentdf
       OIDC_CLIENT_ID: tdf-share-web
-      ATTRIBUTE_NAMESPACE: ${ATTRIBUTE_NAMESPACE:-tdf-share.local}
     ports:
       - "3000:8080"
     depends_on:
