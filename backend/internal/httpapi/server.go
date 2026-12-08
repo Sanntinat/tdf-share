@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"slices"
@@ -16,7 +17,10 @@ import (
 
 	"github.com/Sanntinat/tdf-share/backend/internal/audit"
 	"github.com/Sanntinat/tdf-share/backend/internal/auth"
+	"github.com/Sanntinat/tdf-share/backend/internal/catalog"
 	"github.com/Sanntinat/tdf-share/backend/internal/classify"
+	"github.com/Sanntinat/tdf-share/backend/internal/policy"
+	"github.com/Sanntinat/tdf-share/backend/internal/storage"
 )
 
 // Deps are the collaborators the API needs.
@@ -24,6 +28,10 @@ type Deps struct {
 	Classifier     classify.Classifier
 	Audit          audit.Logger
 	Verifier       auth.TokenVerifier
+	Store          storage.Store
+	Catalog        catalog.Catalog
+	Vault          Vault
+	Scheme         policy.Scheme
 	Log            *slog.Logger
 	MaxUploadBytes int64
 	AllowedOrigins []string
@@ -46,6 +54,14 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.Handle("GET /api/v1/me", authed(http.HandlerFunc(s.me)))
 	mux.Handle("POST /api/v1/classify", authed(http.HandlerFunc(s.classify)))
+	mux.Handle("GET /api/v1/policy", authed(http.HandlerFunc(s.policyScheme)))
+	mux.Handle("GET /api/v1/files", authed(http.HandlerFunc(s.listFiles)))
+	mux.Handle("POST /api/v1/files", authed(http.HandlerFunc(s.uploadFile)))
+	mux.Handle("GET /api/v1/files/{id}", authed(http.HandlerFunc(s.getFile)))
+	mux.Handle("GET /api/v1/files/{id}/content", authed(http.HandlerFunc(s.downloadFile)))
+	mux.Handle("GET /api/v1/files/{id}/tdf", authed(http.HandlerFunc(s.downloadTDF)))
+	mux.Handle("PUT /api/v1/files/{id}/policy", authed(http.HandlerFunc(s.changePolicy)))
+	mux.Handle("DELETE /api/v1/files/{id}", authed(http.HandlerFunc(s.deleteFile)))
 
 	return s.recoverer(s.cors(securityHeaders(mux)))
 }
@@ -66,45 +82,16 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 // upload.
 func (s *server) classify(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
-	r.Body = http.MaxBytesReader(w, r.Body, s.MaxUploadBytes+1<<20) // room for multipart headers
-
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, "file is too large")
-			return
-		}
-		writeError(w, http.StatusBadRequest, `expected a multipart form with a "file" field`)
+	data, header, ok := s.readUpload(w, r)
+	if !ok {
 		return
 	}
-	defer func() { _ = file.Close() }()
-	if header.Size > s.MaxUploadBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "file is too large")
-		return
-	}
-
-	data, err := io.ReadAll(io.LimitReader(file, s.MaxUploadBytes))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read the file")
-		return
-	}
-
-	doc := classify.Document{Name: header.Filename}
-	textual := isText(data)
-	if textual {
-		doc.Text = string(data)
-	}
-	res, err := s.Classifier.Classify(r.Context(), doc)
+	res, err := s.runClassifier(r.Context(), header.Filename, data)
 	if err != nil {
 		s.Log.ErrorContext(r.Context(), "classification failed", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "classification failed")
 		return
 	}
-	if !textual {
-		res.Reason = "binary file: text extraction for this format is not supported yet, so the content was not inspected"
-	}
-
 	s.record(r, audit.Event{
 		Action:   audit.ActionClassify,
 		Actor:    id.Name(),
@@ -113,6 +100,49 @@ func (s *server) classify(w http.ResponseWriter, r *http.Request) {
 		Details:  map[string]string{"level": res.Level.String(), "source": res.Source},
 	})
 	writeJSON(w, http.StatusOK, res)
+}
+
+// readUpload reads the "file" field of a multipart form into memory. It
+// writes the error response itself and returns ok=false when it fails.
+func (s *server) readUpload(w http.ResponseWriter, r *http.Request) ([]byte, *multipart.FileHeader, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, s.MaxUploadBytes+1<<20) // room for multipart headers
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, "file is too large")
+			return nil, nil, false
+		}
+		writeError(w, http.StatusBadRequest, `expected a multipart form with a "file" field`)
+		return nil, nil, false
+	}
+	defer func() { _ = file.Close() }()
+	if header.Size > s.MaxUploadBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "file is too large")
+		return nil, nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, s.MaxUploadBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not read the file")
+		return nil, nil, false
+	}
+	return data, header, true
+}
+
+func (s *server) runClassifier(ctx context.Context, name string, data []byte) (classify.Result, error) {
+	doc := classify.Document{Name: name}
+	textual := isText(data)
+	if textual {
+		doc.Text = string(data)
+	}
+	res, err := s.Classifier.Classify(ctx, doc)
+	if err != nil {
+		return classify.Result{}, err
+	}
+	if !textual {
+		res.Reason = "binary file: text extraction for this format is not supported yet, so the content was not inspected"
+	}
+	return res, nil
 }
 
 func (s *server) record(r *http.Request, e audit.Event) {
@@ -180,7 +210,7 @@ func (s *server) cors(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Vary", "Origin")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			h.Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {

@@ -124,7 +124,10 @@ type TokenVerifier interface {
 	Verify(ctx context.Context, raw string) (Identity, error)
 }
 
-type ctxKey struct{}
+type (
+	ctxKey   struct{}
+	tokenKey struct{}
+)
 
 // FromContext returns the identity stored by Middleware.
 func FromContext(ctx context.Context) (Identity, bool) {
@@ -135,6 +138,18 @@ func FromContext(ctx context.Context) (Identity, bool) {
 // WithIdentity stores an identity in the context.
 func WithIdentity(ctx context.Context, id Identity) context.Context {
 	return context.WithValue(ctx, ctxKey{}, id)
+}
+
+// WithToken stores the verified raw access token in the context.
+func WithToken(ctx context.Context, raw string) context.Context {
+	return context.WithValue(ctx, tokenKey{}, raw)
+}
+
+// TokenFromContext returns the access token stored by Middleware. Handlers
+// pass it on to OpenTDF so the platform sees the person, not the backend.
+func TokenFromContext(ctx context.Context) string {
+	raw, _ := ctx.Value(tokenKey{}).(string)
+	return raw
 }
 
 // Middleware rejects requests without a valid "Authorization: Bearer"
@@ -152,7 +167,7 @@ func Middleware(v TokenVerifier, onError func(w http.ResponseWriter, r *http.Req
 				onError(w, r, err)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
+			next.ServeHTTP(w, r.WithContext(WithToken(WithIdentity(r.Context(), id), raw)))
 		})
 	}
 }
