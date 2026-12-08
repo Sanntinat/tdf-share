@@ -1,0 +1,140 @@
+# Keycloak realm for local use, loaded by `opentdf provision keycloak`.
+# Based on service/cmd/keycloak_data.yaml from github.com/opentdf/platform
+# (BSD 3-Clause Clear), plus the tdf-share clients and two sample users.
+#
+# Every password and client secret below is a development default.
+# Do not expose this realm to the internet without changing them.
+baseUrl: &baseUrl http://localhost:8888
+serverBaseUrl: &serverBaseUrl http://localhost:8080
+customAudMapper: &customAudMapper
+  name: audience-mapper
+  protocol: openid-connect
+  protocolMapper: oidc-audience-mapper
+  config:
+    included.custom.audience: *serverBaseUrl
+    access.token.claim: "true"
+    id.token.claim: "true"
+groupsMapper: &groupsMapper
+  name: groups
+  protocol: openid-connect
+  protocolMapper: oidc-group-membership-mapper
+  config:
+    claim.name: groups
+    full.path: "false"
+    access.token.claim: "true"
+    id.token.claim: "true"
+    userinfo.token.claim: "true"
+realms:
+  - realm_repepresentation:
+      realm: opentdf
+      enabled: true
+    custom_realm_roles:
+      - name: opentdf-admin
+      - name: opentdf-standard
+    custom_groups:
+      - name: legal
+      - name: hr
+      - name: engineering
+      - name: finance
+    clients:
+      # Clients the OpenTDF platform needs.
+      - client:
+          clientID: opentdf
+          enabled: true
+          name: opentdf
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: secret
+          protocolMappers:
+            - *customAudMapper
+        sa_realm_roles:
+          - opentdf-admin
+      - client:
+          clientID: opentdf-sdk
+          enabled: true
+          name: opentdf-sdk
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: secret
+          protocolMappers:
+            - *customAudMapper
+        sa_realm_roles:
+          - opentdf-standard
+      - client:
+          clientID: tdf-entity-resolution
+          enabled: true
+          name: tdf-entity-resolution
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: secret
+          protocolMappers:
+            - *customAudMapper
+        sa_client_roles:
+          realm-management:
+            - view-clients
+            - query-clients
+            - view-users
+            - query-users
+      # The web app: public client, authorization code flow with PKCE.
+      - client:
+          clientID: tdf-share-web
+          enabled: true
+          name: tdf-share web
+          publicClient: true
+          standardFlowEnabled: true
+          directAccessGrantsEnabled: false
+          serviceAccountsEnabled: false
+          redirectUris:
+            - http://localhost:3000/*
+            - http://localhost:5173/*
+          webOrigins:
+            - http://localhost:3000
+            - http://localhost:5173
+          attributes:
+            pkce.code.challenge.method: S256
+            post.logout.redirect.uris: http://localhost:3000/*##http://localhost:5173/*
+          protocolMappers:
+            - *customAudMapper
+            - *groupsMapper
+      # The tdf-share backend: manages attributes and encrypts on behalf of users.
+      - client:
+          clientID: tdf-share-backend
+          enabled: true
+          name: tdf-share backend
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: secret
+          protocolMappers:
+            - *customAudMapper
+        sa_realm_roles:
+          - opentdf-admin
+    users:
+      - username: alice
+        enabled: true
+        firstName: Alice
+        lastName: Legal
+        email: alice@example.com
+        emailVerified: true
+        credentials:
+          - value: alice
+            type: password
+        groups:
+          - legal
+        realmRoles:
+          - opentdf-standard
+      - username: bob
+        enabled: true
+        firstName: Bob
+        lastName: Engineer
+        email: bob@example.com
+        emailVerified: true
+        credentials:
+          - value: bob
+            type: password
+        groups:
+          - engineering
+        realmRoles:
+          - opentdf-standard
+    token_exchanges:
+      - start_client: tdf-share-web
+        target_client: tdf-share-backend

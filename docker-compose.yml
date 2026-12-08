@@ -1,0 +1,187 @@
+# tdf-share with the full OpenTDF stack, for local use and small self-hosted
+# installs. Start it with:
+#
+#   cp .env.example .env
+#   docker compose up -d
+#
+# Then open http://localhost:3000 and sign in as alice/alice or bob/bob.
+# Add `--profile llm` to also run Ollama for the document classifier.
+name: tdf-share
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- OpenTDF
+  opentdf-keys:
+    # Generates the KAS key pairs once. They live in the opentdf-keys volume;
+    # losing them makes every file encrypted with them unreadable, so back
+    # the volume up (see docs/self-hosting.md).
+    image: alpine/openssl:3.5.10
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        set -eu
+        cd /keys
+        if [ -f kas-private.pem ]; then echo "KAS keys already exist"; exit 0; fi
+        openssl genpkey -algorithm RSA -out kas-private.pem -pkeyopt rsa_keygen_bits:2048
+        openssl rsa -in kas-private.pem -pubout -out kas-cert.pem
+        openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+          -subj "/CN=kas" -keyout kas-ec-private.pem -out kas-ec-cert.pem -days 3650
+        chmod 644 /keys/*
+        echo "KAS keys generated"
+    volumes:
+      - opentdf-keys:/keys
+
+  opentdf-db:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${OPENTDF_DB_PASSWORD:-changeme}
+      POSTGRES_DB: opentdf
+    volumes:
+      - opentdf-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    <<: *restart
+    image: ghcr.io/opentdf/keycloak-standard:${KEYCLOAK_VERSION:-26.4.0}
+    command: ["start-dev"]
+    environment:
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8888"
+      # Tokens always carry this issuer, no matter which hostname was used
+      # to reach Keycloak. Containers talk to keycloak:8888 for the back
+      # channel (keys, token exchange), browsers to localhost:8888.
+      KC_HOSTNAME: ${PUBLIC_AUTH_URL:-http://localhost:8888/auth}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-changeme}
+      JAVA_OPTS_APPEND: ${JAVA_OPTS_APPEND:-}
+    ports:
+      - "8888:8888"
+    healthcheck:
+      # The image has no curl or wget; bash can open a TCP socket itself.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /auth/health/ready HTTP/1.0\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  opentdf-provision:
+    # Creates the realm, clients and sample users in Keycloak. Safe to run
+    # more than once: existing objects are left as they are.
+    image: registry.opentdf.io/platform:${OPENTDF_VERSION:-v0.31.0}
+    command: ["provision", "keycloak", "-e", "http://keycloak:8888/auth", "-f", "/config/keycloak_data.yaml", "-p", "${KEYCLOAK_ADMIN_PASSWORD:-changeme}"]
+    volumes:
+      - ./deploy/opentdf:/config:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  opentdf:
+    # Owns the network namespace the platform runs in. The platform validates
+    # tokens against http://localhost:8888, the issuer the browser sees, so
+    # this forwards localhost:8888 inside the namespace to Keycloak. The same
+    # issuer URL then works inside and outside the containers. Other
+    # services reach the platform at http://opentdf:8080.
+    <<: *restart
+    image: alpine/socat:1.8.0.3
+    command: ["TCP-LISTEN:8888,fork,reuseaddr,bind=127.0.0.1", "TCP:keycloak:8888"]
+    ports:
+      - "8080:8080"
+
+  opentdf-server:
+    <<: *restart
+    image: registry.opentdf.io/platform:${OPENTDF_VERSION:-v0.31.0}
+    command: ["start", "--config-file", "/config/opentdf.yaml"]
+    network_mode: service:opentdf
+    environment:
+      OPENTDF_DB_PASSWORD: ${OPENTDF_DB_PASSWORD:-changeme}
+    volumes:
+      - ./deploy/opentdf:/config:ro
+      - opentdf-keys:/keys:ro
+    depends_on:
+      opentdf:
+        condition: service_started
+      opentdf-keys:
+        condition: service_completed_successfully
+      opentdf-db:
+        condition: service_healthy
+      opentdf-provision:
+        condition: service_completed_successfully
+
+  # -------------------------------------------------------------- tdf-share
+  backend:
+    <<: *restart
+    image: ghcr.io/sanntinat/tdf-share-backend:${TDF_SHARE_VERSION:-latest}
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OIDC_ISSUER: ${PUBLIC_AUTH_URL:-http://localhost:8888/auth}/realms/opentdf
+      OIDC_DISCOVERY_URL: http://keycloak:8888/auth/realms/opentdf
+      OIDC_CLIENT_ID: tdf-share-web
+      STORAGE_DIR: /data/files
+    volumes:
+      - tdf-share-files:/data/files
+    depends_on:
+      opentdf-provision:
+        condition: service_completed_successfully
+
+  web:
+    <<: *restart
+    image: ghcr.io/sanntinat/tdf-share-web:${TDF_SHARE_VERSION:-latest}
+    build: ./frontend
+    environment:
+      OIDC_AUTHORITY: ${PUBLIC_AUTH_URL:-http://localhost:8888/auth}/realms/opentdf
+      OIDC_CLIENT_ID: tdf-share-web
+      ATTRIBUTE_NAMESPACE: ${ATTRIBUTE_NAMESPACE:-tdf-share.local}
+    ports:
+      - "3000:8080"
+    depends_on:
+      - backend
+
+  # ------------------------------------------------------ optional: Ollama
+  ollama:
+    <<: *restart
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    profiles: ["llm"]
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ollama-pull:
+    # Downloads the classification model the first time (about 2 GB).
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    profiles: ["llm"]
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-llama3.2:3b}"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+volumes:
+  opentdf-keys:
+  opentdf-db:
+  tdf-share-files:
+  ollama:
