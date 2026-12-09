@@ -1,0 +1,33 @@
+# One public origin for everything: the web app, the API, Keycloak and the
+# OpenTDF platform. Caddy gets and renews the certificate on its own.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Keycloak, at the path it already uses.
+	handle /auth/* {
+		reverse_proxy keycloak:8888
+	}
+
+	# The OpenTDF platform: key access server, policy, authorization and its
+	# discovery document. Clients find these through https://{$DOMAIN}, the
+	# KAS URL written into every file.
+	@opentdf path /kas* /policy.* /authorization* /entityresolution* /wellknownconfiguration.* /.well-known/opentdf-configuration /grpc.health.*
+	handle @opentdf {
+		reverse_proxy opentdf:8080
+	}
+
+	# Everything else is the web app, which proxies /api to the backend.
+	handle {
+		reverse_proxy web:8080
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

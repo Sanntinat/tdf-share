@@ -1,0 +1,109 @@
+# Production overrides: one public domain with TLS. Use it together with the
+# base file:
+#
+#   docker compose -f docker-compose.yml -f deploy/prod/compose.prod.yml up -d
+#
+# deploy/scripts/up.sh does exactly that. Settings come from .env, see
+# deploy/prod/env.example. Relative paths are resolved from the repository
+# root, where docker-compose.yml lives.
+name: tdf-share
+
+services:
+  # Writes the platform config and the Keycloak realm for DOMAIN into the
+  # prod-config volume, with the secrets from .env.
+  prod-config:
+    image: alpine:3.23
+    command: ["/bin/sh", "/render-config.sh"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      OPENTDF_CLIENT_SECRET: ${OPENTDF_CLIENT_SECRET:-}
+      TDF_SHARE_SETUP_SECRET: ${TDF_SHARE_SETUP_SECRET:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+    volumes:
+      - ./deploy/prod/render-config.sh:/render-config.sh:ro
+      - ./deploy/prod/templates:/templates:ro
+      - prod-config:/config
+
+  opentdf-db:
+    volumes:
+      - ./deploy/prod/initdb:/docker-entrypoint-initdb.d:ro
+
+  keycloak:
+    command: ["start"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://opentdf-db:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${OPENTDF_DB_PASSWORD:?set OPENTDF_DB_PASSWORD in .env}
+      KC_HOSTNAME: https://${DOMAIN}/auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      # Keeps the JVM inside a 4 GB machine next to everything else.
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx768m
+    ports: !reset []
+    depends_on:
+      opentdf-db:
+        condition: service_healthy
+
+  opentdf-provision:
+    volumes: !override
+      - prod-config:/config:ro
+    depends_on:
+      prod-config:
+        condition: service_completed_successfully
+
+  opentdf:
+    ports: !reset []
+
+  opentdf-server:
+    volumes: !override
+      - prod-config:/config:ro
+      - opentdf-keys:/keys:ro
+    depends_on:
+      prod-config:
+        condition: service_completed_successfully
+
+  tdf-share-setup:
+    environment:
+      OIDC_ISSUER: https://${DOMAIN}/auth/realms/opentdf
+      KAS_URL: https://${DOMAIN}
+
+  backend:
+    environment:
+      OIDC_ISSUER: https://${DOMAIN}/auth/realms/opentdf
+      KAS_URL: https://${DOMAIN}
+      ALLOWED_ORIGINS: https://${DOMAIN}
+
+  web:
+    environment:
+      OIDC_AUTHORITY: https://${DOMAIN}/auth/realms/opentdf
+    ports: !reset []
+
+  caddy:
+    restart: unless-stopped
+    image: caddy:2.10-alpine
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/prod/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        # Containers that call https://DOMAIN (the backend opening a file,
+        # the platform fetching Keycloak's keys) reach Caddy directly
+        # instead of going out to the public IP and back.
+        aliases:
+          - ${DOMAIN}
+    # No depends_on: the platform needs Caddy (through the alias above) to
+    # reach Keycloak while it starts, and Caddy finds its upstreams per
+    # request, so it can start first.
+
+volumes:
+  prod-config:
+  caddy-data:
+  caddy-config:

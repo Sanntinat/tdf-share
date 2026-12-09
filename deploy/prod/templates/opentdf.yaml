@@ -1,0 +1,83 @@
+# OpenTDF platform configuration for a public deployment behind Caddy.
+# Based on opentdf-dev.yaml from github.com/opentdf/platform (BSD 3-Clause Clear).
+# Rendered at start by the prod-config service, which replaces @DOMAIN@
+# with the DOMAIN setting. Secrets come from environment variables.
+logger:
+  level: info
+  type: json
+  output: stdout
+db:
+  host: opentdf-db
+  port: 5432
+  user: postgres
+  password: changeme # overridden by OPENTDF_DB_PASSWORD
+services:
+  kas:
+    # The URL clients use to reach this KAS. It is written into every TDF,
+    # so it must be reachable from browsers and from the tdf-share backend.
+    registered_kas_uri: https://@DOMAIN@
+    key_management: false
+    preview:
+      ec_tdf_enabled: false
+    keyring:
+      - kid: e1
+        alg: ec:secp256r1
+      - kid: e1
+        alg: ec:secp256r1
+        legacy: true
+      - kid: r1
+        alg: rsa:2048
+      - kid: r1
+        alg: rsa:2048
+        legacy: true
+  entityresolution:
+    # Entitlements come from the claims in the person's access token
+    # (groups and realm roles), so the platform needs no Keycloak admin
+    # access to resolve who someone is.
+    mode: claims
+server:
+  public_hostname: @DOMAIN@
+  tls:
+    enabled: false
+  auth:
+    enabled: true
+    dpop:
+      enforce: false
+    audience: https://@DOMAIN@
+    # Inside the containers @DOMAIN@ resolves to Caddy (a network alias), so
+    # the public issuer works there too.
+    issuer: https://@DOMAIN@/auth/realms/opentdf
+    policy:
+      extension: |
+        g, opentdf-admin, role:admin
+        g, opentdf-standard, role:standard
+  cors:
+    enabled: true
+    allowedorigins:
+      - https://@DOMAIN@
+    allowedmethods: [GET, POST, PATCH, PUT, DELETE, OPTIONS]
+    allowedheaders:
+      - Accept
+      - Accept-Encoding
+      - Authorization
+      - Connect-Protocol-Version
+      - Content-Length
+      - Content-Type
+      - Dpop
+      - X-Requested-With
+      - X-Rewrap-Additional-Context
+    allowcredentials: true
+    maxage: 3600
+  cryptoProvider:
+    type: standard
+    standard:
+      keys:
+        - kid: r1
+          alg: rsa:2048
+          private: /keys/kas-private.pem
+          cert: /keys/kas-cert.pem
+        - kid: e1
+          alg: ec:secp256r1
+          private: /keys/kas-ec-private.pem
+          cert: /keys/kas-ec-cert.pem
+  port: 8080
