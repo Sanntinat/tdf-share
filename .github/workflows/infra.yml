@@ -1,0 +1,46 @@
+name: Infra
+
+# Checks the deploy side: Terraform for both clouds, the shell scripts and
+# the production compose file. Nothing here touches a cloud account.
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/**", "docker-compose.yml", ".github/**"]
+  pull_request:
+    paths: ["deploy/**", "docker-compose.yml", ".github/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        cloud: [aws, oci]
+    defaults:
+      run:
+        working-directory: deploy/terraform/${{ matrix.cloud }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  scripts:
+    name: Scripts and compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: shellcheck
+        run: shellcheck -x deploy/scripts/*.sh deploy/prod/render-config.sh
+      - name: Production compose file
+        run: |
+          deploy/scripts/new-env.sh ci.example.org > .env
+          docker compose -f docker-compose.yml -f deploy/prod/compose.prod.yml config --quiet
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
