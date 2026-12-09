@@ -24,10 +24,29 @@ The `docker-compose.yml` in the repo root is meant for real use, not only for tr
 
 ## Before exposing it
 
-1. **Change every default secret.** In `.env`, set `KEYCLOAK_ADMIN_PASSWORD` and `OPENTDF_DB_PASSWORD`. In `deploy/opentdf/keycloak_data.yaml`, change the client secrets (`secret`) and remove or change the sample users `alice`, `bob` and `carol`. If you change the secret of the `tdf-share-setup` client, set `TDF_SHARE_SETUP_SECRET` in `.env` to match.
-2. **Put it behind TLS.** Run a reverse proxy such as Caddy or Traefik in front of ports 3000, 8888 and 8080, and stop publishing those ports on the public interface. Keycloak must know its public URL: set `PUBLIC_AUTH_URL=https://auth.example.com/auth`.
-3. **Update the URLs that point to localhost.** In `deploy/opentdf/keycloak_data.yaml`, replace `http://localhost:3000` in the web client's redirect URIs and web origins with your domain, and `serverBaseUrl` with the public URL of the platform. In `deploy/opentdf/opentdf.yaml`, update `registered_kas_uri`, `server.auth.audience`, `server.auth.issuer` and the CORS origins the same way, and set `PUBLIC_PLATFORM_URL` in `.env` to the same value as `registered_kas_uri`: it is written into every file.
-4. **Make later realm changes in Keycloak itself.** The provisioning step skips objects that already exist, so edits to `keycloak_data.yaml` after the first start don't apply. Use the Keycloak admin console at `/auth/admin` instead.
+The compose file on its own is for one machine: plain HTTP, ports 3000, 8080 and 8888, sample users with known passwords. For a server that other people reach, add the production override in `deploy/prod/`. It puts everything behind one domain with automatic HTTPS:
+
+| Path on `https://DOMAIN` | Goes to |
+| --- | --- |
+| `/auth/*` | Keycloak |
+| `/kas`, `/policy.*`, `/authorization*`, `/.well-known/opentdf-configuration` and the rest of the platform API | OpenTDF |
+| everything else | the web app, which proxies `/api` to the backend |
+
+It also runs Keycloak in production mode with its data in Postgres, stops publishing the internal ports, and renders the platform config and the Keycloak realm for your domain with fresh secrets, so nothing in the repository has to be edited.
+
+```bash
+# A name that points at this server, and ports 80 and 443 open
+deploy/scripts/new-env.sh files.example.org > .env    # random secrets
+less .env                                              # check LLM settings, departments
+deploy/scripts/up.sh                                   # pull and start
+deploy/scripts/health.sh                               # wait until every service answers
+```
+
+`up.sh` uses both compose files for you. To run compose commands by hand, use `docker compose -f docker-compose.yml -f deploy/prod/compose.prod.yml ...`, or set `COMPOSE_FILE=docker-compose.yml:deploy/prod/compose.prod.yml`.
+
+The sample users `alice`, `bob` and `carol` still exist, with the random `DEMO_PASSWORD` from `.env`. Remove them in the Keycloak admin console (`https://DOMAIN/auth/admin`, user `admin`, password `KEYCLOAK_ADMIN_PASSWORD`) once you have real accounts. The provisioning step skips objects that already exist, so later realm changes belong in the admin console, not in the template.
+
+[deploy.md](deploy.md) covers the cloud side: Terraform for AWS and Oracle Cloud, and the workflows that deploy, back up and move the site between them.
 
 ## Who can open what
 
@@ -43,17 +62,19 @@ Three volumes hold state:
 - `opentdf-db`: attributes, subject mappings and other policy data.
 - `tdf-share-files`: the encrypted files and, in `catalog/`, their names, owners and policies. The files are useless without the keys, so this backup can live in cheaper, less trusted storage. The catalog holds file names, which may be sensitive on their own.
 
-A simple backup while the stack is running:
+`deploy/scripts/backup.sh` writes all three to stdout as one tar (a full `pg_dumpall`, both volumes and a manifest), while the stack keeps running. `restore.sh` reads one from stdin, replaces the data and starts the stack:
 
 ```bash
-docker compose exec -T opentdf-db pg_dump -U postgres -Fc opentdf > opentdf.dump
-docker run --rm -v tdf-share_opentdf-keys:/keys -v "$PWD":/out alpine \
-  tar czf /out/opentdf-keys.tgz -C /keys .
-docker run --rm -v tdf-share_tdf-share-files:/files -v "$PWD":/out alpine \
-  tar czf /out/tdf-share-files.tgz -C /files .
+deploy/scripts/backup.sh > tdf-share-$(date +%F).tar
+age -r age1... -o tdf-share-$(date +%F).tar.age tdf-share-$(date +%F).tar   # encrypt before it leaves the host
+
+# on the same host or a new one, with the same .env
+deploy/scripts/restore.sh < tdf-share-2026-12-09.tar
 ```
 
-A single backup and restore script that also moves the data between hosts is planned in the roadmap.
+`restore.sh` refuses to run on a host that already has KAS keys, since that would replace them. Set `FORCE=1` when that is what you want, for example to roll back. The same `.env` matters as much as the backup: the client secrets in it are the ones stored in Keycloak's database.
+
+Both scripts work with the plain compose file too: set `COMPOSE_FILE=docker-compose.yml`.
 
 ## Choosing a classifier
 
@@ -68,15 +89,10 @@ Only the first 12,000 characters of a document are sent to the model. When you u
 
 ## Upgrading
 
-Pin `TDF_SHARE_VERSION`, `OPENTDF_VERSION` and `KEYCLOAK_VERSION` in `.env`, back up, then:
-
-```bash
-docker compose pull
-docker compose up -d
-```
+Pin `TDF_SHARE_VERSION`, `OPENTDF_VERSION` and `KEYCLOAK_VERSION` in `.env`, back up, then run `deploy/scripts/up.sh` (or `docker compose pull && docker compose up -d` for the plain stack).
 
 ## Troubleshooting
 
-- **Sign-in loops back to the start page:** the browser and the backend disagree on the issuer. `PUBLIC_AUTH_URL` must be exactly the URL the browser uses to reach Keycloak.
+- **Sign-in loops back to the start page:** the browser and the backend disagree on the issuer. `PUBLIC_AUTH_URL` must be exactly the URL the browser uses to reach Keycloak. With the production override both sides come from `DOMAIN`, so this usually means the name does not point at the server yet, or Caddy has no certificate (`docker compose logs caddy`).
 - **Keycloak exits with code 134 on Apple Silicon M4:** set `JAVA_OPTS_APPEND=-XX:UseSVE=0` in `.env`.
 - **The backend logs "identity provider not ready":** normal during the first minute; it retries for three minutes while Keycloak starts.
