@@ -1,0 +1,56 @@
+#cloud-config
+# Shared by the AWS and OCI hosts. Terraform renders it with templatefile():
+#   ssh_keys       public keys allowed to log in as the deploy user
+#   open_firewall  true on OCI, whose Ubuntu images ship iptables rules that
+#                  drop everything except SSH
+package_update: true
+package_upgrade: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - unattended-upgrades
+  - fail2ban
+  - rsync
+  - curl
+
+users:
+  - name: deploy
+    groups: [docker]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in ssh_keys ~}
+      - ${key}
+%{ endfor ~}
+
+swap:
+  filename: /swapfile
+  size: 2G
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-hardening.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AllowUsers deploy
+  - path: /etc/docker/daemon.json
+    content: |
+      {"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}}
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+runcmd:
+  - systemctl enable --now docker fail2ban
+  - systemctl restart docker
+  - systemctl reload ssh || systemctl reload sshd
+  - install -d -o deploy -g deploy -m 0750 /opt/tdf-share
+%{ if open_firewall ~}
+  - iptables -I INPUT 5 -p tcp -m state --state NEW --dport 80 -j ACCEPT
+  - iptables -I INPUT 5 -p tcp -m state --state NEW --dport 443 -j ACCEPT
+  - iptables -I INPUT 5 -p udp --dport 443 -j ACCEPT
+  - netfilter-persistent save
+%{ endif ~}

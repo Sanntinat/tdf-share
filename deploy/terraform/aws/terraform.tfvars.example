@@ -1,0 +1,11 @@
+ssh_public_keys = [
+  "ssh-ed25519 AAAA... you@laptop",
+  "ssh-ed25519 AAAA... github-actions-deploy",
+]
+budget_email = "you@example.com"
+
+# Set false if the account already has the GitHub OIDC provider.
+# create_github_oidc_provider = false
+
+# Forks: point the role at your own repository.
+# github_subjects = ["repo:you/tdf-share:ref:refs/heads/main", "repo:you/tdf-share:environment:production"]
