@@ -1,0 +1,63 @@
+name: Deploy
+
+# Ships main to whichever host DOMAIN points at, after the images for that
+# commit are published. Run it by hand to redeploy, or to stage the host that
+# is not live: it gets the files and images but nothing starts there, so the
+# two hosts never serve different data.
+on:
+  workflow_run:
+    workflows: [Publish images]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Host to deploy to
+        type: choice
+        options: [active, aws, oci]
+        default: active
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    env:
+      DOMAIN: ${{ vars.DOMAIN }}
+      AWS_HOST: ${{ vars.AWS_HOST }}
+      OCI_HOST: ${{ vars.OCI_HOST }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: ./.github/actions/ssh
+        with:
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+      - id: host
+        run: deploy/scripts/ci.sh target "${{ inputs.target || 'active' }}" | tee -a "$GITHUB_OUTPUT"
+      - name: Copy files and .env
+        env:
+          PROD_ENV: ${{ secrets.PROD_ENV }}
+        run: deploy/scripts/ci.sh push "${{ steps.host.outputs.ip }}"
+      - name: Pull and start
+        if: steps.host.outputs.live == 'true'
+        run: deploy/scripts/ci.sh run "${{ steps.host.outputs.ip }}" "deploy/scripts/up.sh && deploy/scripts/health.sh"
+      - name: Pull only (host is not live)
+        if: steps.host.outputs.live != 'true'
+        run: deploy/scripts/ci.sh run "${{ steps.host.outputs.ip }}" "deploy/scripts/up.sh pull"
+      - name: Check the public URL
+        if: steps.host.outputs.live == 'true'
+        env:
+          EXPECT_IP: ${{ steps.host.outputs.ip }}
+        run: deploy/scripts/ci.sh wait-public

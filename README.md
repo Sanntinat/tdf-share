@@ -39,7 +39,7 @@ You drop a file, tdf-share reads it and suggests a classification, you pick the 
 2. **Encrypt and share** (done): classification and department attributes in OpenTDF, Keycloak groups mapped to entitlements, encrypted uploads, sharing by department, and downloads checked by the key access server.
 3. **Audit log you can query:** an append-only table in Postgres (the file catalog moves there too), a page to browse it, denied attempts reported by the key access server, and export for a SIEM.
 4. **Better classification:** text extraction for PDF and DOCX, Amazon Bedrock as a provider, and a labeled set of documents to measure how often the classifier gets it right.
-5. **Deploy anywhere, move anytime:** Terraform for AWS and for an Oracle Cloud Always Free VM, running the same images and the same compose file; automatic TLS; one script to back up and restore Postgres, the stored files and the KAS keys; DNS that can point to either host; and budget alerts on both clouds. The idea is to keep a demo on the free VM and move it to AWS when I want to show the AWS setup, without losing data.
+5. **Deploy anywhere, move anytime** (done): a production override with one domain and automatic HTTPS through Caddy, Terraform for an AWS Graviton instance and an Oracle Cloud Always Free VM, scripts to back up and restore Postgres, the stored files and the KAS keys, and GitHub Actions that deploy every push to `main`, back up every night to S3 (encrypted with age), and move the live site from one cloud to the other with its data, rolling back if anything fails. Budget alerts on both clouds. [docs/deploy.md](docs/deploy.md) has the details.
 
 ## How it works
 
@@ -144,7 +144,11 @@ backend/
   internal/httpapi/   routes, validation, security headers
 frontend/             React + TypeScript (Vite), served by nginx
 deploy/opentdf/       platform config and Keycloak realm for compose
-docs/                 self-hosting guide
+deploy/prod/          production override: Caddy, one domain, config templates
+deploy/scripts/       up, health, backup, restore, DNS and CI helpers
+deploy/terraform/     AWS and Oracle Cloud hosts
+deploy/host/          cloud-init shared by both hosts
+docs/                 self-hosting and deploy guides
 ```
 
 ## Contributing

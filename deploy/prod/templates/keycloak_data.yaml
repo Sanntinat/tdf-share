@@ -1,0 +1,148 @@
+# Keycloak realm for a public deployment, loaded by `opentdf provision
+# keycloak` the first time the stack starts. Rendered by the prod-config
+# service: @DOMAIN@, @CLIENT_SECRET@, @SETUP_SECRET@ and @DEMO_PASSWORD@ come
+# from the environment. Later changes go through the Keycloak admin console:
+# provisioning skips objects that already exist.
+# Based on service/cmd/keycloak_data.yaml from github.com/opentdf/platform
+# (BSD 3-Clause Clear), plus the tdf-share clients, groups and sample users.
+#
+# Groups drive access to files (see backend/internal/policy):
+#   legal, hr, engineering, finance   department values
+#   clearance-confidential            can open confidential files
+#   clearance-restricted              can open restricted files
+# Every user with the opentdf-standard role can open internal and public
+# files.
+#
+baseUrl: &baseUrl https://@DOMAIN@/auth
+serverBaseUrl: &serverBaseUrl https://@DOMAIN@
+customAudMapper: &customAudMapper
+  name: audience-mapper
+  protocol: openid-connect
+  protocolMapper: oidc-audience-mapper
+  config:
+    included.custom.audience: *serverBaseUrl
+    access.token.claim: "true"
+    id.token.claim: "true"
+groupsMapper: &groupsMapper
+  name: groups
+  protocol: openid-connect
+  protocolMapper: oidc-group-membership-mapper
+  config:
+    claim.name: groups
+    full.path: "false"
+    access.token.claim: "true"
+    id.token.claim: "true"
+    userinfo.token.claim: "true"
+realms:
+  - realm_repepresentation:
+      realm: opentdf
+      enabled: true
+    custom_realm_roles:
+      - name: opentdf-admin
+      - name: opentdf-standard
+    custom_groups:
+      - name: legal
+      - name: hr
+      - name: engineering
+      - name: finance
+      - name: clearance-confidential
+      - name: clearance-restricted
+    clients:
+      # Clients the OpenTDF platform needs.
+      - client:
+          clientID: opentdf
+          enabled: true
+          name: opentdf
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: @CLIENT_SECRET@
+          protocolMappers:
+            - *customAudMapper
+        sa_realm_roles:
+          - opentdf-admin
+      - client:
+          clientID: opentdf-sdk
+          enabled: true
+          name: opentdf-sdk
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: @CLIENT_SECRET@
+          protocolMappers:
+            - *customAudMapper
+        sa_realm_roles:
+          - opentdf-standard
+      # The web app: public client, authorization code flow with PKCE.
+      - client:
+          clientID: tdf-share-web
+          enabled: true
+          name: tdf-share web
+          publicClient: true
+          standardFlowEnabled: true
+          directAccessGrantsEnabled: false
+          serviceAccountsEnabled: false
+          redirectUris:
+            - https://@DOMAIN@/*
+          webOrigins:
+            - https://@DOMAIN@
+          attributes:
+            pkce.code.challenge.method: S256
+            post.logout.redirect.uris: https://@DOMAIN@/*
+          protocolMappers:
+            - *customAudMapper
+            - *groupsMapper
+      # Used once by `tdf-share setup` to create the attributes and subject
+      # mappings. The API server never uses it: it acts with each person's
+      # own token.
+      - client:
+          clientID: tdf-share-setup
+          enabled: true
+          name: tdf-share setup
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: @SETUP_SECRET@
+          protocolMappers:
+            - *customAudMapper
+        sa_realm_roles:
+          - opentdf-admin
+    users:
+      - username: alice
+        enabled: true
+        firstName: Alice
+        lastName: Legal
+        email: alice@example.com
+        emailVerified: true
+        credentials:
+          - value: @DEMO_PASSWORD@
+            type: password
+        groups:
+          - legal
+          - clearance-confidential
+        realmRoles:
+          - opentdf-standard
+      - username: bob
+        enabled: true
+        firstName: Bob
+        lastName: Engineer
+        email: bob@example.com
+        emailVerified: true
+        credentials:
+          - value: @DEMO_PASSWORD@
+            type: password
+        groups:
+          - engineering
+        realmRoles:
+          - opentdf-standard
+      - username: carol
+        enabled: true
+        firstName: Carol
+        lastName: Finance
+        email: carol@example.com
+        emailVerified: true
+        credentials:
+          - value: @DEMO_PASSWORD@
+            type: password
+        groups:
+          - finance
+          - clearance-restricted
+        realmRoles:
+          - opentdf-standard

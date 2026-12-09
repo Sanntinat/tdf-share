@@ -1,0 +1,38 @@
+name: Upload a backup
+description: Encrypts a backup with age and uploads it to the S3 bucket, through the GitHub OIDC role.
+inputs:
+  file:
+    required: true
+  name:
+    description: Prefix for the object name; the date is added.
+    required: true
+  role-arn:
+    required: true
+  region:
+    required: true
+  bucket:
+    required: true
+  recipient:
+    description: age public key (age1...). The private key stays off GitHub.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: aws-actions/configure-aws-credentials@v5
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.region }}
+    - shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+        NAME: ${{ inputs.name }}
+        BUCKET: ${{ inputs.bucket }}
+        RECIPIENT: ${{ inputs.recipient }}
+      run: |
+        test -n "$RECIPIENT" || { echo "::error::BACKUP_AGE_RECIPIENT is not set"; exit 1; }
+        command -v age >/dev/null || sudo apt-get install -y -qq age
+        key="backups/$(date -u +%Y-%m-%dT%H%MZ)-${NAME}.tar.age"
+        age -r "$RECIPIENT" -o "$FILE.age" "$FILE"
+        aws s3 cp --only-show-errors "$FILE.age" "s3://$BUCKET/$key"
+        rm -f "$FILE.age"
+        echo "Uploaded s3://$BUCKET/$key" >> "$GITHUB_STEP_SUMMARY"

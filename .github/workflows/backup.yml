@@ -1,0 +1,47 @@
+name: Backup
+
+# Nightly backup of the live host: Postgres, KAS keys and stored files,
+# encrypted with age before it leaves the runner. Without the private age
+# key nobody can read it, including AWS.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: vars.DEPLOY_ENABLED == 'true' && vars.BACKUP_BUCKET != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    env:
+      DOMAIN: ${{ vars.DOMAIN }}
+      AWS_HOST: ${{ vars.AWS_HOST }}
+      OCI_HOST: ${{ vars.OCI_HOST }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ssh
+        with:
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+      - id: host
+        run: deploy/scripts/ci.sh target active | tee -a "$GITHUB_OUTPUT"
+      - run: deploy/scripts/ci.sh run "${{ steps.host.outputs.ip }}" "deploy/scripts/backup.sh" > backup.tar
+      - uses: ./.github/actions/upload-backup
+        with:
+          file: backup.tar
+          name: nightly-${{ steps.host.outputs.name }}
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          bucket: ${{ vars.BACKUP_BUCKET }}
+          recipient: ${{ vars.BACKUP_AGE_RECIPIENT }}
+      - if: always()
+        run: rm -f backup.tar

@@ -1,0 +1,22 @@
+name: SSH to the hosts
+description: Installs the deploy key and the pinned host keys for the AWS and OCI hosts.
+inputs:
+  key:
+    description: Private key of the deploy user (secret DEPLOY_SSH_KEY).
+    required: true
+  known-hosts:
+    description: ssh-keyscan output for both hosts (secret SSH_KNOWN_HOSTS).
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+      run: |
+        install -d -m 700 ~/.ssh
+        printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+        printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+        chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+        printf 'Host *\n  StrictHostKeyChecking yes\n  IdentitiesOnly yes\n' > ~/.ssh/config

@@ -1,0 +1,105 @@
+name: Switch host
+
+# Moves the live site between AWS and Oracle Cloud with its data:
+#   1. stage the target (files, .env, images)
+#   2. stop public traffic on the source and take a backup
+#   3. keep an encrypted copy of that backup in S3
+#   4. restore it on the target and check every service from inside
+#   5. point DOMAIN at the target and wait for HTTPS there
+#   6. stop the source, keeping its volumes
+# If anything fails before step 6, the source takes traffic again.
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: Host that goes live
+        type: choice
+        options: [aws, oci]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 45
+    env:
+      DOMAIN: ${{ vars.DOMAIN }}
+      AWS_HOST: ${{ vars.AWS_HOST }}
+      OCI_HOST: ${{ vars.OCI_HOST }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ssh
+        with:
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+      - id: source
+        run: deploy/scripts/ci.sh target active | tee -a "$GITHUB_OUTPUT"
+      - id: target
+        run: |
+          deploy/scripts/ci.sh target "${{ inputs.to }}" | tee -a "$GITHUB_OUTPUT"
+          if [ "${{ inputs.to }}" = "${{ steps.source.outputs.name }}" ]; then
+            echo "::error::${{ inputs.to }} is already live"
+            exit 1
+          fi
+
+      - name: Stage the target
+        env:
+          PROD_ENV: ${{ secrets.PROD_ENV }}
+        run: |
+          deploy/scripts/ci.sh push "${{ steps.target.outputs.ip }}"
+          deploy/scripts/ci.sh run "${{ steps.target.outputs.ip }}" "deploy/scripts/up.sh pull"
+
+      - name: Stop traffic on the source and back it up
+        run: |
+          deploy/scripts/ci.sh run "${{ steps.source.outputs.ip }}" "deploy/scripts/up.sh stop caddy"
+          deploy/scripts/ci.sh run "${{ steps.source.outputs.ip }}" "deploy/scripts/backup.sh" > backup.tar
+          tar -tf backup.tar
+
+      - name: Keep an encrypted copy in S3
+        if: vars.BACKUP_BUCKET != ''
+        uses: ./.github/actions/upload-backup
+        with:
+          file: backup.tar
+          name: switch-${{ steps.source.outputs.name }}-to-${{ inputs.to }}
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          bucket: ${{ vars.BACKUP_BUCKET }}
+          recipient: ${{ vars.BACKUP_AGE_RECIPIENT }}
+
+      - name: Restore on the target
+        run: |
+          deploy/scripts/ci.sh run "${{ steps.target.outputs.ip }}" "FORCE=1 deploy/scripts/restore.sh" < backup.tar
+          deploy/scripts/ci.sh run "${{ steps.target.outputs.ip }}" "deploy/scripts/health.sh"
+
+      - name: Point DNS at the target
+        env:
+          DUCKDNS_TOKEN: ${{ secrets.DUCKDNS_TOKEN }}
+        run: deploy/scripts/dns-update.sh "$DOMAIN" "${{ steps.target.outputs.ip }}"
+
+      - name: Wait for HTTPS on the target
+        env:
+          EXPECT_IP: ${{ steps.target.outputs.ip }}
+        run: deploy/scripts/ci.sh wait-public
+
+      - name: Stop the source (volumes stay)
+        run: deploy/scripts/ci.sh run "${{ steps.source.outputs.ip }}" "deploy/scripts/up.sh stop"
+
+      - name: Roll back to the source
+        if: failure() && steps.source.outputs.ip != ''
+        env:
+          DUCKDNS_TOKEN: ${{ secrets.DUCKDNS_TOKEN }}
+        run: |
+          deploy/scripts/dns-update.sh "$DOMAIN" "${{ steps.source.outputs.ip }}"
+          deploy/scripts/ci.sh run "${{ steps.source.outputs.ip }}" "deploy/scripts/up.sh start caddy"
+          deploy/scripts/ci.sh run "${{ steps.target.outputs.ip }}" "deploy/scripts/up.sh stop" || true
+
+      - if: always()
+        run: rm -f backup.tar

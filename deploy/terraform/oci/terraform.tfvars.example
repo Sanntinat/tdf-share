@@ -1,0 +1,7 @@
+tenancy_ocid = "ocid1.tenancy.oc1..aaaa..."
+region       = "sa-saopaulo-1"
+ssh_public_keys = [
+  "ssh-ed25519 AAAA... you@laptop",
+  "ssh-ed25519 AAAA... github-actions-deploy",
+]
+budget_email = "you@example.com"
