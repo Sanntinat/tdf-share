@@ -10,6 +10,5 @@ window.__TDF_SHARE__ = {
   apiUrl: "$(json "${API_URL:-}")",
   oidcAuthority: "$(json "${OIDC_AUTHORITY:-http://localhost:8888/auth/realms/opentdf}")",
   oidcClientId: "$(json "${OIDC_CLIENT_ID:-tdf-share-web}")",
-  attributeNamespace: "$(json "${ATTRIBUTE_NAMESPACE:-tdf-share.local}")",
 }
 CONFIG

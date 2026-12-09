@@ -30,15 +30,10 @@ services:
         alg: rsa:2048
         legacy: true
   entityresolution:
-    url: http://keycloak:8888/auth
-    clientid: tdf-entity-resolution
-    clientsecret: secret # overridden by OPENTDF_SERVICES_ENTITYRESOLUTION_CLIENTSECRET
-    realm: opentdf
-    legacykeycloak: true
-    inferid:
-      from:
-        email: true
-        username: true
+    # Entitlements come from the claims in the person's access token
+    # (groups and realm roles), so the platform needs no Keycloak admin
+    # access to resolve who someone is.
+    mode: claims
 server:
   public_hostname: localhost
   tls:

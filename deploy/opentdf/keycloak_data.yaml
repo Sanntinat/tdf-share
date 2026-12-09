@@ -1,6 +1,13 @@
 # Keycloak realm for local use, loaded by `opentdf provision keycloak`.
 # Based on service/cmd/keycloak_data.yaml from github.com/opentdf/platform
-# (BSD 3-Clause Clear), plus the tdf-share clients and two sample users.
+# (BSD 3-Clause Clear), plus the tdf-share clients, groups and sample users.
+#
+# Groups drive access to files (see backend/internal/policy):
+#   legal, hr, engineering, finance   department values
+#   clearance-confidential            can open confidential files
+#   clearance-restricted              can open restricted files
+# Every user with the opentdf-standard role can open internal and public
+# files.
 #
 # Every password and client secret below is a development default.
 # Do not expose this realm to the internet without changing them.
@@ -36,6 +43,8 @@ realms:
       - name: hr
       - name: engineering
       - name: finance
+      - name: clearance-confidential
+      - name: clearance-restricted
     clients:
       # Clients the OpenTDF platform needs.
       - client:
@@ -60,21 +69,6 @@ realms:
             - *customAudMapper
         sa_realm_roles:
           - opentdf-standard
-      - client:
-          clientID: tdf-entity-resolution
-          enabled: true
-          name: tdf-entity-resolution
-          serviceAccountsEnabled: true
-          clientAuthenticatorType: client-secret
-          secret: secret
-          protocolMappers:
-            - *customAudMapper
-        sa_client_roles:
-          realm-management:
-            - view-clients
-            - query-clients
-            - view-users
-            - query-users
       # The web app: public client, authorization code flow with PKCE.
       - client:
           clientID: tdf-share-web
@@ -96,11 +90,13 @@ realms:
           protocolMappers:
             - *customAudMapper
             - *groupsMapper
-      # The tdf-share backend: manages attributes and encrypts on behalf of users.
+      # Used once by `tdf-share setup` to create the attributes and subject
+      # mappings. The API server never uses it: it acts with each person's
+      # own token.
       - client:
-          clientID: tdf-share-backend
+          clientID: tdf-share-setup
           enabled: true
-          name: tdf-share backend
+          name: tdf-share setup
           serviceAccountsEnabled: true
           clientAuthenticatorType: client-secret
           secret: secret
@@ -120,6 +116,7 @@ realms:
             type: password
         groups:
           - legal
+          - clearance-confidential
         realmRoles:
           - opentdf-standard
       - username: bob
@@ -135,6 +132,17 @@ realms:
           - engineering
         realmRoles:
           - opentdf-standard
-    token_exchanges:
-      - start_client: tdf-share-web
-        target_client: tdf-share-backend
+      - username: carol
+        enabled: true
+        firstName: Carol
+        lastName: Finance
+        email: carol@example.com
+        emailVerified: true
+        credentials:
+          - value: carol
+            type: password
+        groups:
+          - finance
+          - clearance-restricted
+        realmRoles:
+          - opentdf-standard

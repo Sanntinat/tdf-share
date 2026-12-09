@@ -23,6 +23,7 @@ const (
 	ActionDownload Action = "download"
 	ActionDenied   Action = "access_denied"
 	ActionDelete   Action = "delete"
+	ActionPolicy   Action = "policy_change"
 )
 
 // Event is one audit record. The JSON shape is stable so it can be shipped

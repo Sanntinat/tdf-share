@@ -4,5 +4,4 @@ window.__TDF_SHARE__ = {
   apiUrl: '',
   oidcAuthority: 'http://localhost:8888/auth/realms/opentdf',
   oidcClientId: 'tdf-share-web',
-  attributeNamespace: 'tdf-share.local',
 }

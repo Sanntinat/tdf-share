@@ -14,12 +14,12 @@ You need Go 1.26+, Node.js 22+ and Docker with Compose v2.
 
 ```bash
 cp .env.example .env
-docker compose up -d keycloak opentdf-provision   # identity provider only
+docker compose up -d opentdf-server tdf-share-setup   # Keycloak and OpenTDF
 OIDC_ISSUER=http://localhost:8888/auth/realms/opentdf make -C backend run
 cd frontend && npm install && npm run dev          # http://localhost:5173
 ```
 
-Sign in as `alice` / `alice`. To work on something that needs the OpenTDF platform, run the whole stack with `docker compose up -d --build`.
+Sign in as `alice` / `alice`, `bob` / `bob` or `carol` / `carol`. To run everything in containers instead, use `docker compose up -d --build`.
 
 ## Checks
 

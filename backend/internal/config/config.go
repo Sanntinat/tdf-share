@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,14 @@ type Config struct {
 	OIDCDiscoveryURL string
 	OIDCClientID     string
 	OIDCAudience     string
+
+	// PlatformURL is where the backend reaches OpenTDF. KASURL is written
+	// into every file and must be the URL clients use; it defaults to
+	// PlatformURL.
+	PlatformURL        string
+	KASURL             string
+	AttributeNamespace string
+	Departments        []string
 
 	// LLMProvider is empty when classification uses only the rules.
 	LLMProvider string
@@ -56,22 +65,34 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 
 	cfg := Config{
-		ListenAddr:       get("LISTEN_ADDR", ":8081"),
-		StorageDir:       get("STORAGE_DIR", "./data/files"),
-		MaxUploadBytes:   maxUpload << 20,
-		AllowedOrigins:   splitList(get("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")),
-		OIDCIssuer:       get("OIDC_ISSUER", ""),
-		OIDCDiscoveryURL: get("OIDC_DISCOVERY_URL", ""),
-		OIDCClientID:     get("OIDC_CLIENT_ID", "tdf-share-web"),
-		OIDCAudience:     get("OIDC_AUDIENCE", ""),
-		LLMProvider:      strings.ToLower(get("LLM_PROVIDER", "")),
-		LLMBaseURL:       get("LLM_BASE_URL", ""),
-		LLMModel:         get("LLM_MODEL", ""),
-		LLMAPIKey:        get("LLM_API_KEY", ""),
-		LLMTimeout:       timeout,
+		ListenAddr:         get("LISTEN_ADDR", ":8081"),
+		StorageDir:         get("STORAGE_DIR", "./data/files"),
+		MaxUploadBytes:     maxUpload << 20,
+		AllowedOrigins:     splitList(get("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")),
+		OIDCIssuer:         get("OIDC_ISSUER", ""),
+		OIDCDiscoveryURL:   get("OIDC_DISCOVERY_URL", ""),
+		OIDCClientID:       get("OIDC_CLIENT_ID", "tdf-share-web"),
+		OIDCAudience:       get("OIDC_AUDIENCE", ""),
+		PlatformURL:        get("PLATFORM_URL", "http://localhost:8080"),
+		KASURL:             get("KAS_URL", ""),
+		AttributeNamespace: strings.ToLower(get("ATTRIBUTE_NAMESPACE", "tdf-share.local")),
+		Departments:        splitList(strings.ToLower(get("DEPARTMENTS", "legal,hr,engineering,finance"))),
+		LLMProvider:        strings.ToLower(get("LLM_PROVIDER", "")),
+		LLMBaseURL:         get("LLM_BASE_URL", ""),
+		LLMModel:           get("LLM_MODEL", ""),
+		LLMAPIKey:          get("LLM_API_KEY", ""),
+		LLMTimeout:         timeout,
 	}
 	if cfg.OIDCIssuer == "" {
 		errs = append(errs, errors.New("OIDC_ISSUER is required"))
+	}
+	for _, d := range cfg.Departments {
+		if !valueName.MatchString(d) {
+			errs = append(errs, fmt.Errorf("DEPARTMENTS: %q must be letters, digits, - or _ and not start or end with - or _", d))
+		}
+	}
+	if len(cfg.Departments) == 0 {
+		errs = append(errs, errors.New("DEPARTMENTS needs at least one department"))
 	}
 	switch cfg.LLMProvider {
 	case "", "none", "ollama", "openai", "anthropic":
@@ -83,6 +104,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 	return cfg, errors.Join(errs...)
 }
+
+// valueName is what OpenTDF accepts as an attribute value.
+var valueName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$`)
 
 func splitList(s string) []string {
 	var out []string
