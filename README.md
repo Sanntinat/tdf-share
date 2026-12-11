@@ -3,13 +3,14 @@
 Self-hosted file sharing where every file carries its own access policy. Files are encrypted with [OpenTDF](https://opentdf.io), a classifier reads each document to decide how sensitive it is, and every access is written to an audit log. It runs on your laptop with one `docker compose up`, and on a small cloud VM with the same files.
 
 [![CI](https://github.com/Sanntinat/tdf-share/actions/workflows/ci.yml/badge.svg)](https://github.com/Sanntinat/tdf-share/actions/workflows/ci.yml)
+[![API tests](https://github.com/Sanntinat/tdf-share/actions/workflows/api-tests.yml/badge.svg)](https://github.com/Sanntinat/tdf-share/actions/workflows/api-tests.yml)
 ![Go](https://img.shields.io/badge/Go_1.26-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/React_19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![OpenTDF](https://img.shields.io/badge/OpenTDF-1f3a34?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square)](LICENSE)
 
-`Go` `React 19` `TypeScript` `Vite` `OpenTDF` `Keycloak` `OpenID Connect` `PostgreSQL` `Docker` `Ollama` `GitHub Actions`
+`Go` `React 19` `TypeScript` `Vite` `OpenTDF` `Keycloak` `OpenID Connect` `PostgreSQL` `Docker` `Ollama` `GitHub Actions` `Postman` `Newman`
 
 ![Uploading a contract: the classifier rates it confidential and alice picks who can open it](docs/images/upload-review.png)
 
@@ -129,6 +130,18 @@ make -C backend fuzz   # fuzz the rule classifier for 30 seconds
 
 CI runs all of that, plus the frontend lint, build and `npm audit`, and builds both images for amd64 and arm64. Images are published to GitHub Container Registry from `main` (`edge`) and from version tags.
 
+### API tests
+
+The unit tests mock OpenTDF. A Postman collection in [postman/](postman) does the opposite: it starts from a real stack and walks through what people actually do. alice uploads a contract and the classifier rates it confidential, bob tries to open it through a direct link and the key access server refuses, carol gets in once alice shares it with finance, and alice locks herself out by raising it to restricted. 36 requests and about 150 assertions, including the hardening headers on every API response.
+
+```bash
+docker compose up -d --build
+WAIT_SECONDS=300 postman/run.sh                # every folder, with Newman
+postman/run.sh --folder Classifier             # just one
+```
+
+The `API tests` workflow runs it on every pull request against a stack built from that commit, and the deploy workflow runs the smoke folder against the live site after each deploy. [postman/README.md](postman/README.md) covers importing it into the Postman app and adding requests.
+
 ## Project layout
 
 ```
@@ -143,6 +156,7 @@ backend/
   internal/storage/   encrypted object storage (local disk today)
   internal/httpapi/   routes, validation, security headers
 frontend/             React + TypeScript (Vite), served by nginx
+postman/              API test collection, environments and fixtures (Newman)
 deploy/opentdf/       platform config and Keycloak realm for compose
 deploy/prod/          production override: Caddy, one domain, config templates
 deploy/scripts/       up, health, backup, restore, DNS and CI helpers

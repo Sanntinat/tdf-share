@@ -30,6 +30,8 @@ make -C backend test lint sec
 cd frontend && npm run lint && npm run build
 ```
 
+If you touched the API, run the Postman collection against the stack too (`docker compose up -d --build`, then `postman/run.sh`). A new endpoint or status code needs a request there; [postman/README.md](postman/README.md) explains how to add one.
+
 New behavior needs tests. For the classifier, add cases to the table tests in `backend/internal/classify`, including at least one value that looks right but should not match.
 
 ## Common changes
