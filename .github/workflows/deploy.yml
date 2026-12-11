@@ -61,3 +61,15 @@ jobs:
         env:
           EXPECT_IP: ${{ steps.host.outputs.ip }}
         run: deploy/scripts/ci.sh wait-public
+      - uses: actions/setup-node@v5
+        if: steps.host.outputs.live == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: postman/package-lock.json
+      - name: Smoke tests (Postman)
+        if: steps.host.outputs.live == 'true'
+        env:
+          ENVIRONMENT: production
+          BASE_URL: https://${{ vars.DOMAIN }}
+        run: postman/run.sh --folder Smoke
