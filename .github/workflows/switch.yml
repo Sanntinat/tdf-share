@@ -35,7 +35,7 @@ jobs:
       AWS_HOST: ${{ vars.AWS_HOST }}
       OCI_HOST: ${{ vars.OCI_HOST }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/ssh
         with:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
