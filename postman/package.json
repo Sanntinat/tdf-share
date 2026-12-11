@@ -1,0 +1,13 @@
+{
+  "name": "tdf-share-api-tests",
+  "private": true,
+  "description": "Postman collection for the tdf-share API, run with Newman",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "./run.sh",
+    "smoke": "./run.sh --folder Smoke"
+  },
+  "devDependencies": {
+    "newman": "6.2.3"
+  }
+}

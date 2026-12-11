@@ -70,13 +70,16 @@ realms:
         sa_realm_roles:
           - opentdf-standard
       # The web app: public client, authorization code flow with PKCE.
+      # This local realm also allows the password grant, so the Postman
+      # collection in postman/ can sign in as the sample users without a
+      # browser. The production realm (deploy/prod/templates) keeps it off.
       - client:
           clientID: tdf-share-web
           enabled: true
           name: tdf-share web
           publicClient: true
           standardFlowEnabled: true
-          directAccessGrantsEnabled: false
+          directAccessGrantsEnabled: true
           serviceAccountsEnabled: false
           redirectUris:
             - http://localhost:3000/*

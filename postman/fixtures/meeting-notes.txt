@@ -1,0 +1,5 @@
+Weekly sync, engineering
+
+- The staging cluster moves to the new region next sprint.
+- Nobody owns the flaky upload test yet. Pick it up if you have time.
+- Next sync on Thursday.
