@@ -1,0 +1,55 @@
+name: API tests
+
+# Starts the whole stack from this commit (Keycloak, the OpenTDF platform, the
+# backend and the web app) and runs the Postman collection in postman/ against
+# it with Newman. The unit tests mock OpenTDF; these talk to the real thing.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postman:
+    name: Postman (Newman)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: postman/package-lock.json
+      - name: Start the stack
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+      - name: Run the collection
+        env:
+          WAIT_SECONDS: "300"
+        run: postman/run.sh
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f postman/results/junit.xml ]; then
+            node postman/summary.js postman/results/junit.xml >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: newman-report
+          path: postman/results/
+          if-no-files-found: ignore
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs --no-color --tail=150
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
