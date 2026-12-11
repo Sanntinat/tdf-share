@@ -16,3 +16,6 @@ updates:
   - package-ecosystem: docker
     directories: [/backend, /frontend]
     schedule: { interval: monthly }
+  - package-ecosystem: npm
+    directory: /postman
+    schedule: { interval: monthly }
