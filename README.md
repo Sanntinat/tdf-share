@@ -30,15 +30,17 @@ You drop a file, tdf-share reads it and suggests a classification, you pick the 
 - **The encrypted file is yours too.** Anyone who can see a file can download the `.tdf` itself. It stays protected outside tdf-share: any OpenTDF client can open it, under the same policy.
 - **Document classification.** Text, CSV, JSON and Markdown files are read and rated. Payment cards are checked with Luhn, CUIT/CUIL and CBU with their check digits, DNI numbers only count next to the word DNI, and private keys and AWS access keys are flagged as restricted. A fuzz test keeps odd input from breaking anything.
 - **An optional language model on top.** Ollama (local, the default), any OpenAI compatible API, or Anthropic. The model can raise the level the rules found but never lower it, so a prompt hidden inside a document can't talk its way down to public. If the model is down, the rules still answer.
-- **Audit events** for uploads, downloads, denied attempts, policy changes and deletions, as JSON lines on stdout that any log collector or SIEM can pick up. They hold metadata only: the matched values never leave the classifier.
+- **An audit log you can query.** Uploads, downloads, denied attempts, policy changes, deletions and exports go to an append-only table in Postgres. The table refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers, and each row stores the SHA-256 of the previous row's hash plus its own content, so even someone who gets past the triggers leaves a break that `tdf-share verify-audit` (or the Verify button) points to. Everyone sees what they did and what others did with the files they own, including a colleague's denied attempt; people in the `auditors` group see everything. Exports come as CSV, NDJSON or CEF for Wazuh, Splunk, QRadar or Sentinel, and the same events still go to stdout as JSON lines. Events hold metadata only: the matched values never leave the classifier.
 
 ![The library: alice's files with their level and who can open them](docs/images/library.png)
+
+![The activity page as dana, the auditor: a denied attempt in red, the chain verified, and export buttons](docs/images/activity.png)
 
 ## Roadmap
 
 1. **Foundation** (done): sign-in, classifier, compose stack with OpenTDF, CI and multi-arch images.
 2. **Encrypt and share** (done): classification and department attributes in OpenTDF, Keycloak groups mapped to entitlements, encrypted uploads, sharing by department, and downloads checked by the key access server.
-3. **Audit log you can query:** an append-only table in Postgres (the file catalog moves there too), a page to browse it, denied attempts reported by the key access server, and export for a SIEM.
+3. **Audit log you can query** (done): an append-only, hash-chained table in Postgres (the file catalog moved there too), a page to browse and filter it, and export to CSV, NDJSON and CEF. Still open: denials that happen when someone opens a downloaded `.tdf` with another OpenTDF client only show up in the key access server's own log.
 4. **Better classification:** text extraction for PDF and DOCX, Amazon Bedrock as a provider, and a labeled set of documents to measure how often the classifier gets it right.
 5. **Deploy anywhere, move anytime** (done): a production override with one domain and automatic HTTPS through Caddy, Terraform for an AWS Graviton instance and an Oracle Cloud Always Free VM, scripts to back up and restore Postgres, the stored files and the KAS keys, and GitHub Actions that deploy every push to `main`, back up every night to S3 (encrypted with age), and move the live site from one cloud to the other with its data, rolling back if anything fails. Budget alerts on both clouds. [docs/deploy.md](docs/deploy.md) has the details.
 
@@ -55,7 +57,8 @@ flowchart LR
     api -->|user's token: encrypt,<br/>decide, rewrap| otdf[OpenTDF platform<br/>policy + KAS]
     setup[tdf-share setup] -->|attributes and<br/>subject mappings| otdf
     otdf --> db[(Postgres)]
-    api --> files[(TDF files<br/>+ catalog)]
+    api -->|catalog +<br/>audit log| db
+    api --> files[(TDF files)]
 ```
 
 Access is decided by two attributes and a few subject mappings:
@@ -96,7 +99,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-The first start takes a couple of minutes while Keycloak boots and the realm is created. Then open http://localhost:3000 and sign in as `alice` / `alice` (legal, confidential clearance), `bob` / `bob` (engineering) or `carol` / `carol` (finance, restricted clearance). Upload something as alice, then sign in as bob or carol to see what they can open.
+The first start takes a couple of minutes while Keycloak boots and the realm is created. Then open http://localhost:3000 and sign in as `alice` / `alice` (legal, confidential clearance), `bob` / `bob` (engineering) or `carol` / `carol` (finance, restricted clearance). Upload something as alice, then sign in as bob or carol to see what they can open. `dana` / `dana` is in the `auditors` group: she can't open any file, but her Activity page shows everyone's.
 
 To add the local language model:
 
@@ -132,7 +135,7 @@ CI runs all of that, plus the frontend lint, build and `npm audit`, and builds b
 
 ### API tests
 
-The unit tests mock OpenTDF. A Postman collection in [postman/](postman) does the opposite: it starts from a real stack and walks through what people actually do. alice uploads a contract and the classifier rates it confidential, bob tries to open it through a direct link and the key access server refuses, carol gets in once alice shares it with finance, and alice locks herself out by raising it to restricted. 36 requests and about 150 assertions, including the hardening headers on every API response.
+The unit tests mock OpenTDF. A Postman collection in [postman/](postman) does the opposite: it starts from a real stack and walks through what people actually do. alice uploads a contract and the classifier rates it confidential, bob tries to open it through a direct link and the key access server refuses, carol gets in once alice shares it with finance, and alice locks herself out by raising it to restricted. Then the audit log is read back as each of them, and as dana the auditor. 46 requests and about 180 assertions, including the hardening headers on every API response.
 
 ```bash
 docker compose up -d --build
@@ -149,10 +152,11 @@ backend/
   cmd/tdf-share/      entry point and wiring
   internal/auth/      OIDC token validation and middleware
   internal/classify/  rule engine, LLM classifier and providers
-  internal/audit/     audit events
+  internal/audit/     audit events, hash chain, filters and CSV/NDJSON/CEF export
   internal/policy/    attribute scheme and the setup that creates it in OpenTDF
   internal/opentdf/   encrypt, decrypt and access decisions with the user's token
-  internal/catalog/   file names, owners and policies (JSON files today)
+  internal/catalog/   file names, owners and policies (interface + JSON files for development)
+  internal/pgstore/   Postgres: catalog, audit log and embedded migrations
   internal/storage/   encrypted object storage (local disk today)
   internal/httpapi/   routes, validation, security headers
 frontend/             React + TypeScript (Vite), served by nginx

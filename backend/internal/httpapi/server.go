@@ -26,7 +26,7 @@ import (
 // Deps are the collaborators the API needs.
 type Deps struct {
 	Classifier     classify.Classifier
-	Audit          audit.Logger
+	Audit          audit.Store
 	Verifier       auth.TokenVerifier
 	Store          storage.Store
 	Catalog        catalog.Catalog
@@ -35,6 +35,9 @@ type Deps struct {
 	Log            *slog.Logger
 	MaxUploadBytes int64
 	AllowedOrigins []string
+	// AuditorGroup is the group whose members can read the whole audit
+	// log. Empty means nobody can.
+	AuditorGroup string
 	// Now is time.Now in production; tests can freeze it.
 	Now func() time.Time
 }
@@ -62,6 +65,9 @@ func NewHandler(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/files/{id}/tdf", authed(http.HandlerFunc(s.downloadTDF)))
 	mux.Handle("PUT /api/v1/files/{id}/policy", authed(http.HandlerFunc(s.changePolicy)))
 	mux.Handle("DELETE /api/v1/files/{id}", authed(http.HandlerFunc(s.deleteFile)))
+	mux.Handle("GET /api/v1/audit", authed(http.HandlerFunc(s.listAudit)))
+	mux.Handle("GET /api/v1/audit/export", authed(http.HandlerFunc(s.exportAudit)))
+	mux.Handle("GET /api/v1/audit/verify", authed(http.HandlerFunc(s.verifyAudit)))
 
 	return s.recoverer(s.cors(securityHeaders(mux)))
 }
@@ -148,6 +154,9 @@ func (s *server) runClassifier(ctx context.Context, name string, data []byte) (c
 func (s *server) record(r *http.Request, e audit.Event) {
 	e.Time = s.Now().UTC()
 	e.RemoteIP = clientIP(r)
+	if id, ok := auth.FromContext(r.Context()); ok && e.ActorID == "" {
+		e.ActorID = id.Subject
+	}
 	// Auditing must not depend on the client staying connected.
 	ctx := context.WithoutCancel(r.Context())
 	if err := s.Audit.Record(ctx, e); err != nil {
@@ -212,6 +221,8 @@ func (s *server) cors(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			h.Set("Access-Control-Max-Age", "600")
+			// Lets the UI name an audit export the way the server does.
+			h.Set("Access-Control-Expose-Headers", "Content-Disposition")
 		}
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 			w.WriteHeader(http.StatusNoContent)

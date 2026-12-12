@@ -26,6 +26,8 @@ func (fakeVerifier) Verify(_ context.Context, raw string) (auth.Identity, error)
 		return auth.Identity{Subject: "u1", Username: "alice", Groups: []string{"legal", "clearance-confidential"}}, nil
 	case "bob":
 		return auth.Identity{Subject: "u2", Username: "bob", Groups: []string{"engineering"}}, nil
+	case "auditor":
+		return auth.Identity{Subject: "u3", Username: "dana", Groups: []string{"auditors"}}, nil
 	}
 	return auth.Identity{}, auth.ErrUnauthenticated
 }

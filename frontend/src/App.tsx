@@ -1,14 +1,28 @@
 import { LogOut } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { errorMessage, getPolicyScheme, listFiles, type PolicyScheme, type StoredFile } from './api'
 import { useAuth, userManager } from './auth'
+import { Activity } from './components/Activity'
 import { AddFile } from './components/AddFile'
 import { Library } from './components/Library'
 import { SignIn } from './components/SignIn'
 import { Wordmark } from './components/Wordmark'
 
+type View = 'files' | 'activity'
+
+function subscribeHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
+}
+
+function useView(): View {
+  const hash = useSyncExternalStore(subscribeHash, () => window.location.hash)
+  return hash === '#/activity' ? 'activity' : 'files'
+}
+
 export default function App() {
   const auth = useAuth()
+  const view = useView()
 
   if (auth.status === 'loading') {
     return <div className="boot" aria-busy="true" />
@@ -25,16 +39,28 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <Wordmark />
+        <nav className="topnav" aria-label="Sections">
+          <a href="#/" aria-current={view === 'files' ? 'page' : undefined}>
+            Files
+          </a>
+          <a href="#/activity" aria-current={view === 'activity' ? 'page' : undefined}>
+            Activity
+          </a>
+        </nav>
         <div className="topbar-user">
           <span className="topbar-name">{name}</span>
           <button type="button" className="btn btn-quiet" onClick={() => void userManager.signoutRedirect()}>
             <LogOut size={16} aria-hidden="true" />
-            Sign out
+            <span className="signout-label">Sign out</span>
           </button>
         </div>
       </header>
       <main className="page">
-        <Workspace token={auth.user.access_token} groups={groups} />
+        {view === 'activity' ? (
+          <Activity token={auth.user.access_token} me={name} />
+        ) : (
+          <Workspace token={auth.user.access_token} groups={groups} />
+        )}
       </main>
     </div>
   )

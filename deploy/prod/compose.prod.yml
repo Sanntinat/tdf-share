@@ -63,6 +63,10 @@ services:
       prod-config:
         condition: service_completed_successfully
 
+  tdf-share-db:
+    environment:
+      TDF_SHARE_DB_PASSWORD: ${TDF_SHARE_DB_PASSWORD:?set TDF_SHARE_DB_PASSWORD in .env}
+
   tdf-share-setup:
     environment:
       OIDC_ISSUER: https://${DOMAIN}/auth/realms/opentdf
@@ -73,6 +77,7 @@ services:
       OIDC_ISSUER: https://${DOMAIN}/auth/realms/opentdf
       KAS_URL: https://${DOMAIN}
       ALLOWED_ORIGINS: https://${DOMAIN}
+      DATABASE_URL: postgres://tdf_share:${TDF_SHARE_DB_PASSWORD:?set TDF_SHARE_DB_PASSWORD in .env}@opentdf-db:5432/tdf_share?sslmode=disable
 
   web:
     environment:

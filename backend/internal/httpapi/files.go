@@ -150,12 +150,13 @@ func (s *server) uploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.record(r, audit.Event{
-		Action:   audit.ActionUpload,
-		Actor:    id.Name(),
-		FileID:   f.ID,
-		FileName: f.Name,
-		Outcome:  "ok",
-		Details:  policyDetails(f),
+		Action:    audit.ActionUpload,
+		Actor:     id.Name(),
+		FileID:    f.ID,
+		FileOwner: f.Owner.Subject,
+		FileName:  f.Name,
+		Outcome:   "ok",
+		Details:   policyDetails(f),
 	})
 	canOpen, err := s.decide(ctx, []catalog.File{f})
 	if err != nil {
@@ -188,7 +189,7 @@ func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
 	plain, err := s.Vault.Open(ctx, auth.TokenFromContext(ctx), src)
 	if errors.Is(err, opentdf.ErrForbidden) {
 		s.record(r, audit.Event{
-			Action: audit.ActionDenied, Actor: id.Name(), FileID: f.ID, FileName: f.Name,
+			Action: audit.ActionDenied, Actor: id.Name(), FileID: f.ID, FileOwner: f.Owner.Subject, FileName: f.Name,
 			Outcome: "denied", Details: policyDetails(f),
 		})
 		writeError(w, http.StatusForbidden, "your entitlements do not satisfy this file's policy")
@@ -209,7 +210,7 @@ func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.record(r, audit.Event{
-		Action: audit.ActionDownload, Actor: id.Name(), FileID: f.ID, FileName: f.Name,
+		Action: audit.ActionDownload, Actor: id.Name(), FileID: f.ID, FileOwner: f.Owner.Subject, FileName: f.Name,
 		Outcome: "ok", Details: policyDetails(f),
 	})
 }
@@ -312,7 +313,7 @@ func (s *server) changePolicy(w http.ResponseWriter, r *http.Request) {
 	details["previous_level"] = before["level"]
 	details["previous_departments"] = before["departments"]
 	s.record(r, audit.Event{
-		Action: audit.ActionPolicy, Actor: id.Name(), FileID: f.ID, FileName: f.Name,
+		Action: audit.ActionPolicy, Actor: id.Name(), FileID: f.ID, FileOwner: f.Owner.Subject, FileName: f.Name,
 		Outcome: "ok", Details: details,
 	})
 	allowed, err := s.decide(ctx, []catalog.File{f})
@@ -343,7 +344,7 @@ func (s *server) deleteFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not delete the file")
 		return
 	}
-	s.record(r, audit.Event{Action: audit.ActionDelete, Actor: id.Name(), FileID: f.ID, FileName: f.Name, Outcome: "ok"})
+	s.record(r, audit.Event{Action: audit.ActionDelete, Actor: id.Name(), FileID: f.ID, FileOwner: f.Owner.Subject, FileName: f.Name, Outcome: "ok"})
 	w.WriteHeader(http.StatusNoContent)
 }
 

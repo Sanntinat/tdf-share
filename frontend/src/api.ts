@@ -121,10 +121,89 @@ export async function deleteFile(id: string, token: string): Promise<void> {
 // as a normal download. kind "tdf" gets the encrypted file instead.
 export async function download(file: StoredFile, kind: 'plain' | 'tdf', token: string): Promise<void> {
   const res = await request(`/files/${file.id}/${kind === 'tdf' ? 'tdf' : 'content'}`, token)
-  const url = URL.createObjectURL(await res.blob())
+  saveBlob(await res.blob(), kind === 'tdf' ? `${file.name}.tdf` : file.name)
+}
+
+export type AuditAction =
+  | 'classify'
+  | 'upload'
+  | 'download'
+  | 'access_denied'
+  | 'delete'
+  | 'policy_change'
+  | 'audit_export'
+
+export interface AuditEvent {
+  id: number
+  time: string
+  action: AuditAction
+  actor: string
+  actor_id?: string
+  file_id?: string
+  file_name?: string
+  file_owner?: string
+  outcome: string
+  remote_ip?: string
+  details?: Record<string, string>
+  prev_hash: string
+  hash: string
+}
+
+export interface AuditPage {
+  events: AuditEvent[]
+  next?: number
+  auditor: boolean
+}
+
+export interface AuditQuery {
+  action?: AuditAction | ''
+  outcome?: string
+  since?: string
+  until?: string
+  before?: number
+}
+
+export type ExportFormat = 'csv' | 'cef' | 'ndjson'
+
+export interface Verification {
+  ok: boolean
+  checked: number
+  broken_at?: number
+  problem?: string
+}
+
+function auditParams(q: AuditQuery): URLSearchParams {
+  const p = new URLSearchParams()
+  if (q.action) p.set('action', q.action)
+  if (q.outcome) p.set('outcome', q.outcome)
+  if (q.since) p.set('since', q.since)
+  if (q.until) p.set('until', q.until)
+  if (q.before) p.set('before', String(q.before))
+  return p
+}
+
+export async function listAudit(q: AuditQuery, token: string, signal?: AbortSignal): Promise<AuditPage> {
+  const res = await request(`/audit?${auditParams(q).toString()}`, token, { signal })
+  return (await res.json()) as AuditPage
+}
+
+export async function exportAudit(q: AuditQuery, format: ExportFormat, token: string): Promise<void> {
+  const p = auditParams({ ...q, before: undefined })
+  p.set('format', format)
+  const res = await request(`/audit/export?${p.toString()}`, token)
+  const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1]
+  saveBlob(await res.blob(), name ?? `tdf-share-audit.${format}`)
+}
+
+export async function verifyAudit(token: string): Promise<Verification> {
+  return (await (await request('/audit/verify', token)).json()) as Verification
+}
+
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = kind === 'tdf' ? `${file.name}.tdf` : file.name
+  a.download = name
   document.body.append(a)
   a.click()
   a.remove()

@@ -6,6 +6,7 @@
 #   legal, hr, engineering, finance   department values
 #   clearance-confidential            can open confidential files
 #   clearance-restricted              can open restricted files
+#   auditors                          can read the whole audit log
 # Every user with the opentdf-standard role can open internal and public
 # files.
 #
@@ -45,6 +46,7 @@ realms:
       - name: finance
       - name: clearance-confidential
       - name: clearance-restricted
+      - name: auditors
     clients:
       # Clients the OpenTDF platform needs.
       - client:
@@ -147,5 +149,20 @@ realms:
         groups:
           - finance
           - clearance-restricted
+        realmRoles:
+          - opentdf-standard
+      - username: dana
+        enabled: true
+        firstName: Dana
+        lastName: Auditor
+        email: dana@example.com
+        emailVerified: true
+        credentials:
+          - value: dana
+            type: password
+        # Reads the whole audit log. No department or clearance, so she
+        # can't open the files themselves: separation of duties.
+        groups:
+          - auditors
         realmRoles:
           - opentdf-standard

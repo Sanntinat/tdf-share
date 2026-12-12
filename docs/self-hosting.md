@@ -16,7 +16,8 @@ The `docker-compose.yml` in the repo root is meant for real use, not only for tr
 | `backend` | tdf-share API, sharing the `opentdf` network namespace | internal |
 | `keycloak` | Identity provider (OpenID Connect) | 8888 |
 | `opentdf` / `opentdf-server` | OpenTDF platform: policy, key access server, entity resolution from token claims | 8080 |
-| `opentdf-db` | Postgres for the platform | internal |
+| `opentdf-db` | Postgres for the platform, Keycloak in production, and tdf-share's catalog and audit log (`tdf_share` database) | internal |
+| `tdf-share-db` | Creates the `tdf_share` role and database, then exits | none |
 | `opentdf-keys` | Generates the KAS keys on first start, then exits | none |
 | `opentdf-provision` | Creates the Keycloak realm, clients, groups and users, then exits | none |
 | `tdf-share-setup` | Creates the OpenTDF attributes and subject mappings, then exits | none |
@@ -59,8 +60,10 @@ To add a department, create the Keycloak group, add it to `DEPARTMENTS` in `.env
 Three volumes hold state:
 
 - `opentdf-keys`: the key access server's private keys. **Every TDF file is encrypted to these keys. If you lose them, every stored file becomes unreadable, permanently.** Back this volume up first, keep the copy encrypted, and keep it somewhere other than the server.
-- `opentdf-db`: attributes, subject mappings and other policy data.
-- `tdf-share-files`: the encrypted files and, in `catalog/`, their names, owners and policies. The files are useless without the keys, so this backup can live in cheaper, less trusted storage. The catalog holds file names, which may be sensitive on their own.
+- `opentdf-db`: attributes, subject mappings and other policy data, plus the `tdf_share` database with the file catalog (names, owners, policies) and the audit log. File names may be sensitive on their own.
+- `tdf-share-files`: the encrypted files. They are useless without the keys, so this backup can live in cheaper, less trusted storage.
+
+Installs from before the audit log kept the catalog as JSON files in `tdf-share-files/catalog/`. The backend copies them into Postgres on its first start and renames the folder to `catalog.imported`, so an old backup still restores.
 
 `deploy/scripts/backup.sh` writes all three to stdout as one tar (a full `pg_dumpall`, both volumes and a manifest), while the stack keeps running. `restore.sh` reads one from stdin, replaces the data and starts the stack:
 

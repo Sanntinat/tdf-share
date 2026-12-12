@@ -12,6 +12,7 @@ secret() { openssl rand -hex 24; }
 sed \
   -e "s|^DOMAIN=.*|DOMAIN=${domain}|" \
   -e "s|^OPENTDF_DB_PASSWORD=.*|OPENTDF_DB_PASSWORD=$(secret)|" \
+  -e "s|^TDF_SHARE_DB_PASSWORD=.*|TDF_SHARE_DB_PASSWORD=$(secret)|" \
   -e "s|^KEYCLOAK_ADMIN_PASSWORD=.*|KEYCLOAK_ADMIN_PASSWORD=$(secret)|" \
   -e "s|^OPENTDF_CLIENT_SECRET=.*|OPENTDF_CLIENT_SECRET=$(secret)|" \
   -e "s|^TDF_SHARE_SETUP_SECRET=.*|TDF_SHARE_SETUP_SECRET=$(secret)|" \
