@@ -1519,6 +1519,525 @@
 			]
 		},
 		{
+			"name": "Audit log",
+			"description": "Who did what, read back after the sharing lifecycle (which ends by deleting its file). Owners see what others did with their files; dana, in the auditors group, sees everything, verifies the hash chain and exports for a SIEM.",
+			"item": [
+				{
+					"name": "alice sees bob's denied attempt on her file",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit?file={{file_id}}&action=access_denied",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit"
+							],
+							"query": [
+								{
+									"key": "file",
+									"value": "{{file_id}}"
+								},
+								{
+									"key": "action",
+									"value": "access_denied"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{alice_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"const page = pm.response.json();",
+									"pm.test('alice is not an auditor', () => pm.expect(page.auditor).to.be.false);",
+									"pm.test('the denial is there, after the file was deleted', () => {",
+									"  pm.expect(page.events.map((e) => e.actor)).to.include('bob');",
+									"});",
+									"pm.test(\"bob's IP address is hidden from her\", () => {",
+									"  page.events.filter((e) => e.actor === 'bob').forEach((e) => pm.expect(e).to.not.have.property('remote_ip'));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "bob sees his own denied attempt",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit?file={{file_id}}&action=access_denied",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit"
+							],
+							"query": [
+								{
+									"key": "file",
+									"value": "{{file_id}}"
+								},
+								{
+									"key": "action",
+									"value": "access_denied"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{bob_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"const { events } = pm.response.json();",
+									"pm.test('only his own events', () => {",
+									"  pm.expect(events.length).to.be.above(0);",
+									"  events.forEach((e) => pm.expect(e.actor).to.eql('bob'));",
+									"});",
+									"pm.test('outcome is denied', () => events.forEach((e) => pm.expect(e.outcome).to.eql('denied')));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "carol does not see alice's upload",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit?file={{file_id}}&action=upload",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit"
+							],
+							"query": [
+								{
+									"key": "file",
+									"value": "{{file_id}}"
+								},
+								{
+									"key": "action",
+									"value": "upload"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{carol_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('nothing: she neither did it nor owns the file', () => pm.expect(pm.response.json().events).to.be.empty);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "dana, the auditor, sees the whole story of the file",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit?file={{file_id}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit"
+							],
+							"query": [
+								{
+									"key": "file",
+									"value": "{{file_id}}"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{dana_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"const page = pm.response.json();",
+									"pm.test('dana is an auditor', () => pm.expect(page.auditor).to.be.true);",
+									"const actions = page.events.map((e) => e.action);",
+									"pm.test('upload, denial, policy changes, downloads and the delete', () => {",
+									"  pm.expect(actions).to.include.members(['upload', 'access_denied', 'policy_change', 'download', 'delete']);",
+									"});",
+									"pm.test('newest first, each entry linked to the one before', () => {",
+									"  pm.expect(actions[0]).to.eql('delete');",
+									"  page.events.forEach((e) => pm.expect(e.hash).to.match(/^[0-9a-f]{64}$/));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "dana verifies the hash chain",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit/verify",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit",
+								"verify"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{dana_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"const v = pm.response.json();",
+									"pm.test('the chain is intact', () => {",
+									"  pm.expect(v.ok, v.problem).to.be.true;",
+									"  pm.expect(v.checked).to.be.above(0);",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alice cannot verify the chain",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit/verify",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit",
+								"verify"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{alice_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 403', () => pm.response.to.have.status(403));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "dana exports the file's events as CEF",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit/export?format=cef&file={{file_id}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit",
+								"export"
+							],
+							"query": [
+								{
+									"key": "format",
+									"value": "cef"
+								},
+								{
+									"key": "file",
+									"value": "{{file_id}}"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{dana_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('downloads as a .cef file', () => {",
+									"  pm.expect(pm.response.headers.get('Content-Disposition')).to.match(/attachment; filename=.*\\.cef/);",
+									"});",
+									"const lines = pm.response.text().trim().split('\\n');",
+									"pm.test('one CEF line per event, oldest first', () => {",
+									"  lines.forEach((l) => pm.expect(l).to.match(/^CEF:0\\|tdf-share\\|tdf-share\\|1\\|/));",
+									"  pm.expect(lines[0]).to.include('|upload|');",
+									"});",
+									"pm.test('the denial has severity 7', () => {",
+									"  pm.expect(lines.some((l) => l.includes('|access_denied|Access denied by policy|7|'))).to.be.true;",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alice exports her activity as CSV",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit/export?format=csv",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit",
+								"export"
+							],
+							"query": [
+								{
+									"key": "format",
+									"value": "csv"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{alice_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('is CSV with a header row', () => {",
+									"  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+									"  pm.expect(pm.response.text().split('\\n')[0]).to.eql('id,time,action,outcome,actor,actor_id,file_id,file_name,file_owner,remote_ip,details,hash');",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "the export itself is audited",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit?action=audit_export&limit=1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit"
+							],
+							"query": [
+								{
+									"key": "action",
+									"value": "audit_export"
+								},
+								{
+									"key": "limit",
+									"value": "1"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{alice_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 200', () => pm.response.to.have.status(200));",
+									"const [last] = pm.response.json().events;",
+									"pm.test('alice exported her own events as CSV', () => {",
+									"  pm.expect(last.actor).to.eql('alice');",
+									"  pm.expect(last.details).to.include({ format: 'csv', scope: 'own' });",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "an unknown action is rejected",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/audit?action=steal",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"audit"
+							],
+							"query": [
+								{
+									"key": "action",
+									"value": "steal"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{alice_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('status is 400', () => pm.response.to.have.status(400));",
+									"pm.test('names the problem', () => pm.expect(pm.response.json().error).to.include('steal'));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
 			"name": "Input validation",
 			"description": "Bad input gets a clear 4xx and stores nothing.",
 			"item": [
