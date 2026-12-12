@@ -37,7 +37,7 @@ jobs:
       AWS_HOST: ${{ vars.AWS_HOST }}
       OCI_HOST: ${{ vars.OCI_HOST }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: ./.github/actions/ssh

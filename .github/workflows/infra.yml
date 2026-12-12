@@ -23,7 +23,7 @@ jobs:
       run:
         working-directory: deploy/terraform/${{ matrix.cloud }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
@@ -35,7 +35,7 @@ jobs:
     name: Scripts and compose
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: shellcheck
         run: shellcheck -x deploy/scripts/*.sh deploy/prod/render-config.sh
       - name: Production compose file
