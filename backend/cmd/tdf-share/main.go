@@ -1,8 +1,9 @@
 // Command tdf-share runs the tdf-share API server.
 //
-//	tdf-share          serve the API
-//	tdf-share setup    create the OpenTDF attributes and subject mappings, then exit
-//	tdf-share version  print the version
+//	tdf-share               serve the API
+//	tdf-share setup         create the OpenTDF attributes and subject mappings, then exit
+//	tdf-share verify-audit  check the audit log's hash chain in Postgres, exit 1 if broken
+//	tdf-share version       print the version
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"github.com/Sanntinat/tdf-share/backend/internal/config"
 	"github.com/Sanntinat/tdf-share/backend/internal/httpapi"
 	"github.com/Sanntinat/tdf-share/backend/internal/opentdf"
+	"github.com/Sanntinat/tdf-share/backend/internal/pgstore"
 	"github.com/Sanntinat/tdf-share/backend/internal/policy"
 	"github.com/Sanntinat/tdf-share/backend/internal/storage"
 )
@@ -67,8 +69,10 @@ func run(log *slog.Logger) error {
 		return serve(ctx, log, cfg, scheme)
 	case "setup":
 		return setup(ctx, log, cfg, scheme)
+	case "verify-audit":
+		return verifyAudit(ctx, log, cfg)
 	default:
-		return fmt.Errorf("unknown command %q (use serve, setup or version)", cmd)
+		return fmt.Errorf("unknown command %q (use serve, setup, verify-audit or version)", cmd)
 	}
 }
 
@@ -106,11 +110,11 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, scheme poli
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	files, err := catalog.NewDir(filepath.Join(cfg.StorageDir, "catalog"))
+	files, auditLog, closeDB, err := openRecords(ctx, log, cfg)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = files.Close() }()
+	defer closeDB()
 	vault, err := opentdf.New(opentdf.Config{PlatformURL: cfg.PlatformURL, KASURL: cfg.KASURL}, log)
 	if err != nil {
 		return err
@@ -119,8 +123,10 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, scheme poli
 	srv := &http.Server{
 		Addr: cfg.ListenAddr,
 		Handler: httpapi.NewHandler(httpapi.Deps{
-			Classifier:     classifier,
-			Audit:          audit.NewJSONLines(os.Stdout),
+			Classifier: classifier,
+			// Every event also goes to stdout, where docker or a log
+			// shipper can forward it to a SIEM.
+			Audit:          audit.Tee{Store: auditLog, Also: []audit.Logger{audit.NewJSONLines(os.Stdout)}},
 			Verifier:       verifier,
 			Store:          store,
 			Catalog:        files,
@@ -129,6 +135,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, scheme poli
 			Log:            log,
 			MaxUploadBytes: cfg.MaxUploadBytes,
 			AllowedOrigins: cfg.AllowedOrigins,
+			AuditorGroup:   cfg.AuditorGroup,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       5 * time.Minute, // large uploads on slow links
@@ -155,6 +162,60 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, scheme poli
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// openRecords opens the catalog and the audit log: Postgres when
+// DATABASE_URL is set, otherwise a directory and memory.
+func openRecords(ctx context.Context, log *slog.Logger, cfg config.Config) (catalog.Catalog, audit.Store, func(), error) {
+	legacyDir := filepath.Join(cfg.StorageDir, "catalog")
+	if cfg.DatabaseURL == "" {
+		log.Warn("DATABASE_URL is not set: the audit log lives in memory and is lost on restart")
+		files, err := catalog.NewDir(legacyDir)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return files, &audit.Memory{}, func() { _ = files.Close() }, nil
+	}
+
+	var db *pgstore.DB
+	err := retry(ctx, log, "postgres", func() error {
+		var err error
+		db, err = pgstore.Open(ctx, cfg.DatabaseURL)
+		return err
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	n, err := pgstore.ImportDir(ctx, db.Catalog(), legacyDir)
+	if err != nil {
+		db.Close()
+		return nil, nil, nil, fmt.Errorf("import the old catalog: %w", err)
+	}
+	if n > 0 {
+		log.Info("moved the file catalog to postgres", slog.Int("entries", n))
+	}
+	return db.Catalog(), db.Audit(), db.Close, nil
+}
+
+// verifyAudit recomputes the audit log's hash chain.
+func verifyAudit(ctx context.Context, log *slog.Logger, cfg config.Config) error {
+	if cfg.DatabaseURL == "" {
+		return errors.New("verify-audit needs DATABASE_URL")
+	}
+	db, err := pgstore.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	v, err := db.Audit().Verify(ctx)
+	if err != nil {
+		return err
+	}
+	if !v.OK {
+		return fmt.Errorf("%w at record %d: %s (%d records checked)", audit.ErrChainBroken, v.BrokenAt, v.Problem, v.Checked)
+	}
+	log.Info("audit log is intact", slog.Int64("records", v.Checked))
+	return nil
 }
 
 // setup creates the attributes and subject mappings tdf-share needs. It

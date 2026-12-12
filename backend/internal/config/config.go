@@ -20,6 +20,14 @@ type Config struct {
 	MaxUploadBytes int64
 	AllowedOrigins []string
 
+	// DatabaseURL points at Postgres for the file catalog and the audit
+	// log. Empty keeps the catalog in StorageDir and the audit log in
+	// memory, which is fine for development and nothing else.
+	DatabaseURL string
+	// AuditorGroup is the identity provider group that can read the whole
+	// audit log. Everyone else sees only their own activity.
+	AuditorGroup string
+
 	OIDCIssuer       string
 	OIDCDiscoveryURL string
 	OIDCClientID     string
@@ -69,6 +77,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		StorageDir:         get("STORAGE_DIR", "./data/files"),
 		MaxUploadBytes:     maxUpload << 20,
 		AllowedOrigins:     splitList(get("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")),
+		DatabaseURL:        get("DATABASE_URL", ""),
+		AuditorGroup:       get("AUDITOR_GROUP", "auditors"),
 		OIDCIssuer:         get("OIDC_ISSUER", ""),
 		OIDCDiscoveryURL:   get("OIDC_DISCOVERY_URL", ""),
 		OIDCClientID:       get("OIDC_CLIENT_ID", "tdf-share-web"),

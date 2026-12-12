@@ -122,6 +122,7 @@ func newFilesEnv(t *testing.T) filesEnv {
 		Scheme:         testScheme,
 		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
 		MaxUploadBytes: 1 << 16,
+		AuditorGroup:   "auditors",
 		Now:            func() time.Time { return time.Unix(1700000000, 0) },
 	})
 	return filesEnv{h: h, audit: mem, store: store}
