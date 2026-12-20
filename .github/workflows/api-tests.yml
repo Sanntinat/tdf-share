@@ -82,7 +82,7 @@ jobs:
       # which is after the realm and the OpenTDF attributes are in place.
       - name: Wait for the API
         run: |
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:3000/api/v1/files)" = 401 ] && exit 0
             sleep 5
           done
