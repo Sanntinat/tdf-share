@@ -10,7 +10,7 @@ Self-hosted file sharing where every file carries its own access policy. Files a
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square)](LICENSE)
 
-`Go` `React 19` `TypeScript` `Vite` `OpenTDF` `Keycloak` `OpenID Connect` `PostgreSQL` `Docker` `Ollama` `GitHub Actions` `Postman` `Newman`
+`Go` `React 19` `TypeScript` `Vite` `OpenTDF` `Keycloak` `OpenID Connect` `PostgreSQL` `Docker` `Ollama` `GitHub Actions` `Postman` `Newman` `Playwright` `OWASP ZAP`
 
 ![Uploading a contract: the classifier rates it confidential and alice picks who can open it](docs/images/upload-review.png)
 
@@ -145,6 +145,19 @@ postman/run.sh --folder Classifier             # just one
 
 The `API tests` workflow runs it on every pull request against a stack built from that commit, and the deploy workflow runs the smoke folder against the live site after each deploy. [postman/README.md](postman/README.md) covers importing it into the Postman app and adding requests.
 
+### Browser tests and security scan
+
+Postman checks the rules at the API. [e2e/](e2e) checks the same story through the web app with Playwright, which is what a person actually sees: signing in through Keycloak, choosing a file, the classifier's verdict and the review step, the decrypted download matching the original byte for byte and the `.tdf` holding no plain text, bob and carol not seeing the file until it's shared, dana reading the denied attempt in the Activity page and verifying the hash chain, and the file gone for everyone once alice deletes it. Every page has to run without a console error, so a script or request the Content-Security-Policy blocks fails the test.
+
+After the browser tests the same workflow runs an [OWASP ZAP](https://www.zaproxy.org) baseline scan of the web app. Its first run found that the web app was served without a Content-Security-Policy; nginx now sends one that only allows the app's own scripts and styles and names the identity provider for the sign-in. Two informational rules are ignored, with the reason, in [.zap/rules.tsv](.zap/rules.tsv); any other finding fails the job.
+
+```bash
+docker compose up -d --build
+(cd e2e && npm ci && npx playwright install chromium && npx playwright test)
+mkdir -p zap && cp .zap/rules.tsv zap/ && chmod 777 zap
+docker run --rm --network host -v "$PWD/zap:/zap/wrk" zaproxy/zap-stable zap-baseline.py -t http://localhost:3000 -c rules.tsv -r report.html
+```
+
 ## Project layout
 
 ```
@@ -161,6 +174,8 @@ backend/
   internal/httpapi/   routes, validation, security headers
 frontend/             React + TypeScript (Vite), served by nginx
 postman/              API test collection, environments and fixtures (Newman)
+e2e/                  browser tests (Playwright) against the running stack
+.zap/                 OWASP ZAP baseline rules
 deploy/opentdf/       platform config and Keycloak realm for compose
 deploy/prod/          production override: Caddy, one domain, config templates
 deploy/scripts/       up, health, backup, restore, DNS and CI helpers

@@ -1,8 +1,11 @@
 name: API tests
 
 # Starts the whole stack from this commit (Keycloak, the OpenTDF platform, the
-# backend and the web app) and runs the Postman collection in postman/ against
-# it with Newman. The unit tests mock OpenTDF; these talk to the real thing.
+# backend and the web app) and tests it from the outside. The unit tests mock
+# OpenTDF; these talk to the real thing:
+#   - postman: the Postman collection in postman/, run with Newman.
+#   - browser: the Playwright tests in e2e/, four people sharing one file
+#     through the web app, then an OWASP ZAP baseline scan of the web app.
 on:
   push:
     branches: [main]
@@ -46,6 +49,64 @@ jobs:
         with:
           name: newman-report
           path: postman/results/
+          if-no-files-found: ignore
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs --no-color --tail=150
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
+
+  browser:
+    name: Browser (Playwright) and ZAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Start the stack
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+      - name: Install Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npm run typecheck
+          npx playwright install --with-deps chromium
+      # The API answers 401 to a call with no token once the backend is up,
+      # which is after the realm and the OpenTDF attributes are in place.
+      - name: Wait for the API
+        run: |
+          for i in $(seq 1 60); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:3000/api/v1/files)" = 401 ] && exit 0
+            sleep 5
+          done
+          echo "the API did not answer within 5 minutes" >&2
+          exit 1
+      - name: Playwright
+        working-directory: e2e
+        run: npx playwright test
+      # Passive scan of the web app. Rules and the reasons for the two that are
+      # ignored are in .zap/rules.tsv; anything else fails the job.
+      - name: OWASP ZAP baseline
+        run: |
+          mkdir -p zap && chmod 777 zap
+          cp .zap/rules.tsv zap/
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" zaproxy/zap-stable \
+            zap-baseline.py -t http://localhost:3000 -c rules.tsv -r report.html -J report.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-and-zap-reports
+          path: |
+            e2e/playwright-report/
+            e2e/results/
+            zap/report.*
           if-no-files-found: ignore
       - name: Stack logs
         if: failure()
