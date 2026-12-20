@@ -91,14 +91,16 @@ jobs:
       - name: Playwright
         working-directory: e2e
         run: npx playwright test
-      # Passive scan of the web app. Rules and the reasons for the two that are
-      # ignored are in .zap/rules.tsv; anything else fails the job.
+      # Passive scan of the web app. Rules, and the reasons for the ones that
+      # are ignored, are in .zap/rules.tsv: a listed rule that finds something
+      # fails the job. -I keeps a rule ZAP adds in an update from failing it
+      # before anyone has looked at it; it still shows in the report.
       - name: OWASP ZAP baseline
         run: |
           mkdir -p zap && chmod 777 zap
           cp .zap/rules.tsv zap/
           docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" zaproxy/zap-stable \
-            zap-baseline.py -t http://localhost:3000 -c rules.tsv -r report.html -J report.json
+            zap-baseline.py -t http://localhost:3000 -c rules.tsv -I -r report.html -J report.json
       - uses: actions/upload-artifact@v7
         if: always()
         with:

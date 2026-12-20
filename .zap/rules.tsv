@@ -1,5 +1,7 @@
 # ZAP baseline rules for tdf-share (passive scan of the web app).
-# Every rule fails the build except the ones ignored below, each with the reason.
+# Every rule listed here fails the build except the ones ignored, each with the reason.
+# ZAP updates its add-ons when it starts, so a rule that is new and not listed yet
+# only warns (the workflow passes -I): add it here once it has been looked at.
 # Regenerate the list with: zap-baseline.py -t <url> -g gen.conf
 10003	FAIL	(Vulnerable JS Library (Powered by Retire.js))
 10009	FAIL	(In Page Banner Information Leak)
@@ -62,3 +64,5 @@
 90022	FAIL	(Application Error Disclosure)
 90030	FAIL	(WSDL File Detection)
 90033	FAIL	(Loosely Scoped Cookie)
+10049	IGNORE	(Non-Storable Content)	Informational: config.js is sent with no-store on purpose, so a new deploy is picked up at once.
+90004	IGNORE	(Cross-Origin-Embedder-Policy Header Missing or Invalid)	COEP only matters for cross-origin isolation (SharedArrayBuffer and similar), which the app does not use, and require-corp would get in the way of the token renewal frame from the identity provider.

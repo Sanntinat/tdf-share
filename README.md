@@ -149,7 +149,7 @@ The `API tests` workflow runs it on every pull request against a stack built fro
 
 Postman checks the rules at the API. [e2e/](e2e) checks the same story through the web app with Playwright, which is what a person actually sees: signing in through Keycloak, choosing a file, the classifier's verdict and the review step, the decrypted download matching the original byte for byte and the `.tdf` holding no plain text, bob and carol not seeing the file until it's shared, dana reading the denied attempt in the Activity page and verifying the hash chain, and the file gone for everyone once alice deletes it. Every page has to run without a console error, so a script or request the Content-Security-Policy blocks fails the test.
 
-After the browser tests the same workflow runs an [OWASP ZAP](https://www.zaproxy.org) baseline scan of the web app. Its first run found that the web app was served without a Content-Security-Policy; nginx now sends one that only allows the app's own scripts and styles and names the identity provider for the sign-in. Two informational rules are ignored, with the reason, in [.zap/rules.tsv](.zap/rules.tsv); any other finding fails the job.
+After the browser tests the same workflow runs an [OWASP ZAP](https://www.zaproxy.org) baseline scan of the web app. Its first run found that the web app was served without a Content-Security-Policy; nginx now sends one that only allows the app's own scripts and styles and names the identity provider for the sign-in. The rules are in [.zap/rules.tsv](.zap/rules.tsv): a few are ignored, each with the reason next to it, and a finding from any other listed rule fails the job.
 
 ```bash
 docker compose up -d --build
