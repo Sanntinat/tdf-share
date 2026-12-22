@@ -6,7 +6,7 @@ toolchain go1.26.12
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/anthropics/anthropic-sdk-go/v2 v2.21.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.25.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/jackc/pgx/v5 v5.13.0
