@@ -1,12 +1,12 @@
 # Deploying to AWS and Oracle Cloud
 
-I keep the public demo of tdf-share on one of two hosts and move it between them without losing data: an Oracle Cloud Ampere A1 VM that costs nothing, and an AWS Graviton instance for when I want to show the AWS side. Both run the same images and the same compose files from [self-hosting.md](self-hosting.md). Only one is live at a time, chosen by where the domain points.
+I keep the public demo of tdf-share on one of two hosts and move it between them without losing data: an Oracle Cloud Ampere A1 VM that costs nothing, and an AWS Graviton instance that I turn on only while someone is looking at it. Both run the same images and the same compose files from [self-hosting.md](self-hosting.md). Only one is live at a time, chosen by where the domain points.
 
 ```
                     DuckDNS name
                          │  points at one of them
           ┌──────────────┴──────────────┐
-   AWS t4g.medium (arm64)        OCI A1.Flex (arm64)
+   AWS t4g.small (arm64)         OCI A1.Flex (arm64)
    Elastic IP                    reserved public IP
    Caddy + the compose stack     Caddy + the compose stack
           └──────────────┬──────────────┘
@@ -31,7 +31,7 @@ cp terraform.tfvars.example terraform.tfvars   # keys, budget email
 terraform init && terraform apply
 ```
 
-This creates a VPC with one public subnet, the instance with an encrypted 30 GB disk and IMDSv2, an Elastic IP, a private versioned S3 bucket for backups (30 day expiry), an IAM role that GitHub Actions on `main` can assume to read and write that bucket and nothing else, and a monthly budget that emails at 80% and when the forecast passes the limit. If the account already has the GitHub OIDC provider, set `create_github_oidc_provider = false`.
+This creates a VPC with one public subnet, a `t4g.small` (2 GB, one of the types the AWS Free plan allows) with an encrypted 30 GB disk and IMDSv2, an Elastic IP, a private versioned S3 bucket for backups (30 day expiry), an IAM role that GitHub Actions on `main` can assume to read and write that bucket and to start and stop that one instance, and a monthly budget that emails at 80% and when the forecast passes the limit. If the account already has the GitHub OIDC provider, set `create_github_oidc_provider = false`.
 
 ```bash
 cd deploy/terraform/oci
@@ -63,7 +63,7 @@ In **Settings → Environments**, create `production` and add:
 | secret | `DUCKDNS_TOKEN` | from duckdns.org |
 | variable | `DOMAIN` | `your-name.duckdns.org` |
 | variable | `AWS_HOST`, `OCI_HOST` | the `public_ip` outputs |
-| variable | `AWS_ROLE_ARN`, `BACKUP_BUCKET` | the AWS outputs |
+| variable | `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `AWS_INSTANCE_ID` | the AWS outputs |
 | variable | `BACKUP_AGE_RECIPIENT` | the `age1...` public key |
 | variable | `DEPLOY_ENABLED` | `true`, once everything above is set |
 
@@ -78,6 +78,12 @@ DUCKDNS_TOKEN=... deploy/scripts/dns-update.sh your-name.duckdns.org <oci-ip>
 ```
 
 From then on, every push to `main` publishes the images and deploys them to the live host. Running **Deploy** with the other host as the target stages it (files, `.env`, images) without starting anything, so a later switch only has to move data.
+
+## Turning the AWS host on and off
+
+Run **Demo power** with `start` before a demo and `stop` after it. Start boots the instance, waits for SSH and runs **Deploy** against it, so it always comes back with the current `main`. Stop takes a backup to S3 (when backups are set up) and shuts the instance down. The disk and the Elastic IP stay, so the site returns with its data at the same address. `status` only reports the state.
+
+The same workflow stops the host every night at 04:00 Buenos Aires time, in case it was left running. While the host is off, **Deploy** and **Backup** notice that it does not answer and skip it instead of failing.
 
 ## Moving between hosts
 
@@ -105,4 +111,6 @@ The host needs the same `.env` the backup was taken with (the `PROD_ENV` secret)
 
 ## Costs
 
-The Oracle host fits in Always Free. On AWS, a `t4g.medium` running all month is about 25 USD plus storage and the Elastic IP, so I keep it live only while I need it, and stop it (or run `terraform destroy` after a switch back) otherwise. The budgets on both accounts email before a surprise. The S3 bucket holds a few megabytes.
+The Oracle host fits in Always Free. On AWS, a `t4g.small` costs about 0.017 USD an hour while it runs, about 12 USD for a whole month. Stopped, only the disk (about 2.40 USD a month) and the Elastic IP (about 3.60 USD a month) are left, so switching it on just for demos keeps it to a few dollars. On an account with the AWS Free plan all of this comes out of the sign-up credits.
+
+The whole stack idles at about 800 MB of memory, most of it Keycloak, whose heap is capped at 512 MB in `compose.prod.yml`. The 2 GB swap file from cloud-init covers the peaks. The budgets on both accounts email before a surprise. The S3 bucket holds a few megabytes.

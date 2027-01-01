@@ -1,0 +1,108 @@
+name: Demo power
+
+# Turns the AWS demo host on and off, so it only spends credits while someone
+# is looking at it. Start boots the instance and deploys main to it; stop
+# takes a backup (when backups are set up) and shuts it down. The disk and
+# the Elastic IP stay, so the site comes back with its data and its address.
+# Every night it also stops the host, in case it was left running.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do with the AWS host
+        type: choice
+        options: [start, stop, status]
+        default: status
+  schedule:
+    - cron: "0 7 * * *" # 04:00 in Buenos Aires
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+
+jobs:
+  power:
+    if: vars.DEPLOY_ENABLED == 'true' && vars.AWS_INSTANCE_ID != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    # Same group as Deploy, Backup and Switch host, so none of them runs
+    # against a host that is halfway through booting or stopping. Set here
+    # and not at the top: the deploy job below brings its own.
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    outputs:
+      started: ${{ steps.start.outputs.started }}
+    env:
+      ACTION: ${{ inputs.action || 'stop' }}
+      DOMAIN: ${{ vars.DOMAIN }}
+      AWS_HOST: ${{ vars.AWS_HOST }}
+      OCI_HOST: ${{ vars.OCI_HOST }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: state
+        run: |
+          state=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' --output text)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "AWS host $INSTANCE_ID is $state" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - id: start
+        if: env.ACTION == 'start'
+        run: |
+          case "${{ steps.state.outputs.state }}" in
+            running) ;;
+            stopped) aws ec2 start-instances --instance-ids "$INSTANCE_ID" >/dev/null ;;
+            *) echo "::error::Cannot start an instance that is ${{ steps.state.outputs.state }}"; exit 1 ;;
+          esac
+          aws ec2 wait instance-running --instance-ids "$INSTANCE_ID"
+          echo "started=true" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/ssh
+        if: env.ACTION != 'status' && (env.ACTION == 'start' || steps.state.outputs.state == 'running')
+        with:
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+      - name: Wait for SSH
+        if: env.ACTION == 'start'
+        run: deploy/scripts/ci.sh wait-ssh "$AWS_HOST"
+
+      - name: Back up before stopping
+        id: backup
+        if: env.ACTION == 'stop' && steps.state.outputs.state == 'running' && vars.BACKUP_BUCKET != ''
+        run: deploy/scripts/ci.sh run "$AWS_HOST" "deploy/scripts/backup.sh" > backup.tar
+      - uses: ./.github/actions/upload-backup
+        if: steps.backup.outcome == 'success'
+        with:
+          file: backup.tar
+          name: stop-aws
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ env.AWS_REGION }}
+          bucket: ${{ vars.BACKUP_BUCKET }}
+          recipient: ${{ vars.BACKUP_AGE_RECIPIENT }}
+      - name: Stop
+        if: env.ACTION == 'stop' && steps.state.outputs.state == 'running'
+        run: |
+          rm -f backup.tar
+          aws ec2 stop-instances --instance-ids "$INSTANCE_ID" >/dev/null
+          aws ec2 wait instance-stopped --instance-ids "$INSTANCE_ID"
+          echo "AWS host stopped" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Brings the host that just booted up to date with main and checks it from
+  # outside, the same way a push to main does.
+  deploy:
+    needs: power
+    if: needs.power.outputs.started == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: aws
+    secrets: inherit

@@ -231,6 +231,24 @@ resource "aws_iam_role_policy" "github_backups" {
   policy = data.aws_iam_policy_document.backups.json
 }
 
+# The Demo power workflow turns this one instance on and off.
+data "aws_iam_policy_document" "power" {
+  statement {
+    actions   = ["ec2:StartInstances", "ec2:StopInstances"]
+    resources = [aws_instance.host.arn]
+  }
+  statement {
+    # Describe calls cannot be limited to one instance.
+    actions   = ["ec2:DescribeInstances", "ec2:DescribeInstanceStatus"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "github_power" {
+  role   = aws_iam_role.github.id
+  policy = data.aws_iam_policy_document.power.json
+}
+
 # Cost guard: email at 80% spent and when the month is forecast to pass the
 # limit. It covers the whole account, so the AWS credits are watched too.
 

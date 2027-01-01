@@ -34,8 +34,13 @@ jobs:
           known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
       - id: host
         run: deploy/scripts/ci.sh target active | tee -a "$GITHUB_OUTPUT"
-      - run: deploy/scripts/ci.sh run "${{ steps.host.outputs.ip }}" "deploy/scripts/backup.sh" > backup.tar
+      - name: Skip a host that is turned off
+        if: steps.host.outputs.up != 'true'
+        run: echo "::notice::The live host is off, so there is nothing new to back up. Demo power → stop takes one before turning it off."
+      - if: steps.host.outputs.up == 'true'
+        run: deploy/scripts/ci.sh run "${{ steps.host.outputs.ip }}" "deploy/scripts/backup.sh" > backup.tar
       - uses: ./.github/actions/upload-backup
+        if: steps.host.outputs.up == 'true'
         with:
           file: backup.tar
           name: nightly-${{ steps.host.outputs.name }}

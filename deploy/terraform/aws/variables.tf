@@ -4,9 +4,9 @@ variable "region" {
 }
 
 variable "instance_type" {
-  description = "Graviton instance. The stack needs about 3 GB of RAM, so 4 GB is the smallest that fits."
+  description = "Graviton instance. The stack idles at about 800 MB, so the 2 GB t4g.small fits, and it is one of the types the AWS Free plan allows."
   type        = string
-  default     = "t4g.medium"
+  default     = "t4g.small"
 }
 
 variable "disk_gb" {
@@ -49,7 +49,7 @@ variable "github_subjects" {
 
 variable "monthly_budget_usd" {
   type    = number
-  default = 25
+  default = 15
 }
 
 variable "budget_email" {

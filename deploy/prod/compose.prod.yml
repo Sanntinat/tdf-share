@@ -38,8 +38,9 @@ services:
       KC_HOSTNAME: https://${DOMAIN}/auth
       KC_PROXY_HEADERS: xforwarded
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
-      # Keeps the JVM inside a 4 GB machine next to everything else.
-      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx768m
+      # The whole stack idles at about 800 MB, most of it Keycloak. This heap
+      # keeps it that way on a 2 GB machine (AWS t4g.small).
+      JAVA_OPTS_KC_HEAP: -Xms128m -Xmx512m -XX:MaxMetaspaceSize=256m
     ports: !reset []
     depends_on:
       opentdf-db:
