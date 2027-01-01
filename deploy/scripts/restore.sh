@@ -39,7 +39,7 @@ deploy/scripts/up.sh db
 compose exec -T opentdf-db psql -q -U postgres -d postgres <"${tmp}/postgres.sql" >/dev/null 2>"${tmp}/psql.log" || true
 # The dump tries to drop and recreate the role it connects as; that one
 # error is expected. Anything else is not.
-if grep -v 'current user cannot be dropped\|role "postgres" already exists' "${tmp}/psql.log" | grep -q ERROR; then
+if grep -v 'current user cannot be dropped\|role "postgres" already exists' "${tmp}/psql.log" | grep ERROR >/dev/null; then
   echo "restore: Postgres reported errors:" >&2
   grep ERROR "${tmp}/psql.log" >&2
   exit 1

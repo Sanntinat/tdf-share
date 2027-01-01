@@ -3,6 +3,11 @@ output "public_ip" {
   value       = aws_eip.host.public_ip
 }
 
+output "instance_id" {
+  description = "Set it as the AWS_INSTANCE_ID repository variable, for the Demo power workflow."
+  value       = aws_instance.host.id
+}
+
 output "backup_bucket" {
   description = "Set it as the BACKUP_BUCKET repository variable."
   value       = aws_s3_bucket.backups.id

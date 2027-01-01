@@ -2,9 +2,10 @@
 # Steps the deploy, switch and backup workflows share. They also work from a
 # laptop with the same environment variables, which helps when a run fails.
 #
-#   ci.sh target <active|aws|oci>   resolve a host; prints name=, ip=, live= lines
+#   ci.sh target <active|aws|oci>   resolve a host; prints name=, ip=, live=, up= lines
 #   ci.sh push <ip>                 copy the deploy files and .env to a host
 #   ci.sh run <ip> <command...>     run a command in /opt/tdf-share on a host
+#   ci.sh wait-ssh <ip>             wait until a host that just booted accepts SSH
 #   ci.sh wait-public               wait until https://$DOMAIN answers from $EXPECT_IP
 #
 # Environment: DOMAIN, AWS_HOST, OCI_HOST, and PROD_ENV for push.
@@ -43,7 +44,11 @@ case "${1:-}" in
     esac
     live=false
     if [ "$ip" = "$current" ]; then live=true; fi
-    printf 'name=%s\nip=%s\nlive=%s\n' "$name" "$ip" "$live"
+    # A demo host can be turned off between uses (Demo power workflow).
+    # Callers skip a host that does not answer instead of failing.
+    up=false
+    if ssh "${ssh_opts[@]}" -o ConnectTimeout=10 "deploy@$ip" true 2>/dev/null; then up=true; fi
+    printf 'name=%s\nip=%s\nlive=%s\nup=%s\n' "$name" "$ip" "$live" "$up"
     ;;
   push)
     ip=${2:?ip}
@@ -61,6 +66,15 @@ case "${1:-}" in
     # The command is ours (from the workflow files), never user input.
     # shellcheck disable=SC2029
     ssh "${ssh_opts[@]}" "deploy@$ip" "cd $dir && $*"
+    ;;
+  wait-ssh)
+    ip=${2:?ip}
+    for _ in $(seq 40); do
+      if ssh "${ssh_opts[@]}" -o ConnectTimeout=5 "deploy@$ip" true 2>/dev/null; then exit 0; fi
+      sleep 5
+    done
+    echo "ci: $ip did not answer SSH" >&2
+    exit 1
     ;;
   wait-public)
     : "${EXPECT_IP:?}"
